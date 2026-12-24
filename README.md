@@ -12,7 +12,7 @@
 [![Footprint](https://img.shields.io/badge/RAM-18.1%20MB%20%C2%B7%200%20Leaks-34D399?style=flat-square)](#performance--privacy)
 [![License: MIT](https://img.shields.io/badge/License-MIT-A855F7?style=flat-square)](LICENSE)
 
-[**Website (tuckme.joewilson.ai)**](https://tuckme.joewilson.ai) · [**Download DMG (Direct)**](https://github.com/joewilsonai/tuck-me/releases/latest) · [**Direct vs. App Store**](#direct-vs-mac-app-store-flavors) · [**Build from Source**](#building-from-source) · [**Security**](SECURITY.md)
+[**Website (tuckme.joewilson.ai)**](https://tuckme.joewilson.ai) · [**Download DMG (Direct)**](https://github.com/joewilsonai/tuck-me/releases/latest) · [**Customize with AI**](docs/CUSTOMIZE_WITH_AI.md) · [**AGENTS.md**](AGENTS.md) · [**Direct vs. App Store**](#direct-vs-mac-app-store-flavors) · [**Security**](SECURITY.md)
 
 </div>
 
@@ -90,6 +90,18 @@ One clean open-source codebase builds both a full-power Direct release and a 100
 | Selection-Wiggle Action Pill | ✓ | Quick-Summon Wiggle Pill |
 | On-Device Vision OCR & 60s Auto-Secret Shield | ✓ | ✓ |
 | Native `SMAppService` Launch at Login | ✓ | ✓ |
+
+---
+
+## Customize Tuck Me With Any AI Coding Agent
+
+Tuck Me is **Agent-Ready** out of the box. It ships with [`AGENTS.md`](AGENTS.md) (plus a [`CLAUDE.md`](CLAUDE.md) bridge) containing the exact file-to-feature map, hard-won macOS 26/27 Liquid Glass invariants, App Store sandbox boundaries, and build/test checks — so **Antigravity, Claude Code, Codex, Cursor, Windsurf, or Copilot** can safely modify Tuck Me for you even if you've never written Swift.
+
+**Paste this starter prompt into your coding agent:**
+
+> Clone `https://github.com/joewilsonai/tuck-me` into `~/CodingProjects/tuck-me`, read `AGENTS.md`, verify `swift test` passes, and then ask me what I want to customize about Tuck Me. After every change, rebuild and relaunch `~/Applications/Tuck Me.app` for me automatically.
+
+Browse **11 ready-to-paste beginner-to-advanced recipes** (custom glass themes, custom app icons, new 1-click transform pills, app blocklists, custom Secret Shield rules, new artifact cards, and PR verification) in [**`docs/CUSTOMIZE_WITH_AI.md`**](docs/CUSTOMIZE_WITH_AI.md).
 
 ---
 

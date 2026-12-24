@@ -2,6 +2,8 @@
 
 Contributions, bug reports, and ideas are welcome.
 
+> **Using an AI coding agent?** Point it to [`AGENTS.md`](AGENTS.md) first — it holds the full file map, macOS 26/27 Liquid Glass invariants, dual-flavor (`#if !MAC_APP_STORE`) guardrails, and exact test/audit commands.
+
 ## Development Workflow
 
 1. Fork the repository and create a feature branch.

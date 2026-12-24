@@ -479,6 +479,35 @@
       overflow-x: auto;
     }
 
+    /* Agent-Ready Customization Card */
+    .agent-card {
+      padding: 32px 34px;
+      border-radius: var(--radius-lg);
+      background: linear-gradient(155deg, rgba(var(--tint-rgb), 0.11), rgba(255, 255, 255, 0.035));
+      border: 1px solid rgba(var(--tint-rgb), 0.30);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.42);
+    }
+
+    .prompt-box {
+      margin: 22px 0 20px;
+      padding: 18px 20px;
+      border-radius: 14px;
+      background: rgba(4, 8, 19, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      font-size: 15px;
+      line-height: 1.6;
+      color: #F1F5F9;
+    }
+
+    .agent-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+
     /* Footer */
     footer {
       border-top: 1px solid rgba(255, 255, 255, 0.09);
@@ -524,7 +553,8 @@
         <a href="#peek">Peek &amp; Wiggle</a>
         <a href="#capture">Capture &amp; OCR</a>
         <a href="#glass">Glass Studio</a>
-        <a href="#editions">Direct vs. App Store</a>
+        <a href="#editions">Editions</a>
+        <a href="#agents">Customize with AI</a>
         <a href="https://github.com/joewilsonai/tuck-me" target="_blank" rel="noopener">GitHub</a>
       </div>
       <a class="btn btn-primary btn-sm" href="https://github.com/joewilsonai/tuck-me/releases/latest/download/Tuck-Me-2.1.0-macOS.dmg">
@@ -723,13 +753,37 @@ swift test && ./scripts/install-app.sh --flavor direct</pre>
       </div>
     </section>
 
+    <section class="chapter" id="agents">
+      <div class="chapter-head">
+        <h2>Built for coding agents.<br/>Make Tuck Me yours.</h2>
+        <p>
+          Never written Swift? Doesn’t matter. The repo ships with <kbd>AGENTS.md</kbd>, <kbd>CLAUDE.md</kbd>, and an 11-recipe prompt cookbook so Antigravity, Claude Code, Codex, or Cursor can safely customize Tuck Me and reinstall it on your Mac in minutes.
+        </p>
+      </div>
+      <div class="agent-card">
+        <div class="kicker" style="margin-bottom:14px;">
+          <span class="kicker-dot"></span>
+          <span>Agent-Ready · Zero External Dependencies · Automated Safety Audit</span>
+        </div>
+        <div class="prompt-box" id="agentPrompt">
+          Clone https://github.com/joewilsonai/tuck-me into ~/CodingProjects/tuck-me, read AGENTS.md, verify swift test passes, and then ask me what I want to customize about Tuck Me. After every change, rebuild and relaunch ~/Applications/Tuck Me.app for me automatically.
+        </div>
+        <div class="agent-actions">
+          <button class="btn btn-primary btn-sm" id="copyPromptBtn" type="button">Copy AI Starter Prompt</button>
+          <a class="btn btn-glass btn-sm" href="https://github.com/joewilsonai/tuck-me/blob/main/docs/CUSTOMIZE_WITH_AI.md" target="_blank" rel="noopener">11-Recipe Prompt Cookbook</a>
+          <a class="btn btn-glass btn-sm" href="https://github.com/joewilsonai/tuck-me/blob/main/AGENTS.md" target="_blank" rel="noopener">Read AGENTS.md</a>
+        </div>
+      </div>
+    </section>
+
     <footer>
       <div>Built in pure Swift by <a href="https://joewilson.ai" style="color:var(--ink);font-weight:600;">Joe Wilson</a> · MIT License</div>
       <div class="footer-links">
         <a href="https://github.com/joewilsonai/tuck-me" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/joewilsonai/tuck-me/blob/main/AGENTS.md" target="_blank" rel="noopener">AGENTS.md</a>
+        <a href="https://github.com/joewilsonai/tuck-me/blob/main/docs/CUSTOMIZE_WITH_AI.md" target="_blank" rel="noopener">AI Cookbook</a>
         <a href="https://github.com/joewilsonai/tuck-me/releases/latest" target="_blank" rel="noopener">Releases (v2.1.0)</a>
         <a href="/privacy">Privacy Policy</a>
-        <a href="https://github.com/joewilsonai/tuck-me/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
         <a href="https://github.com/joewilsonai/tuck-me/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
       </div>
     </footer>
@@ -764,18 +818,24 @@ swift test && ./scripts/install-app.sh --flavor direct</pre>
       });
     }
 
-    // Copy build command
-    const copyBtn = document.getElementById('copyBuildBtn');
-    const buildCmd = document.getElementById('buildCmd');
-    if (copyBtn && buildCmd) {
-      copyBtn.addEventListener('click', async () => {
+    // Copy build command & AI starter prompt
+    function wireCopy(btnId, srcId, defaultLabel, collapseWhitespace) {
+      const btn = document.getElementById(btnId);
+      const src = document.getElementById(srcId);
+      if (!btn || !src) return;
+      btn.addEventListener('click', async () => {
         try {
-          await navigator.clipboard.writeText(buildCmd.textContent.trim());
-          copyBtn.textContent = 'Copied!';
-          setTimeout(() => { copyBtn.textContent = 'Copy build command'; }, 1800);
+          const text = collapseWhitespace
+            ? src.textContent.trim().replace(/\s+/g, ' ')
+            : src.textContent.trim();
+          await navigator.clipboard.writeText(text);
+          btn.textContent = 'Copied!';
+          setTimeout(() => { btn.textContent = defaultLabel; }, 1800);
         } catch {}
       });
     }
+    wireCopy('copyBuildBtn', 'buildCmd', 'Copy build command', false);
+    wireCopy('copyPromptBtn', 'agentPrompt', 'Copy AI Starter Prompt', true);
   </script>
 </body>
 </html>
