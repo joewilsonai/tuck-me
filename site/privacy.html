@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Privacy Policy — Tuck Me</title>
+  <meta name="description" content="Tuck Me Privacy Policy. 100% local on-device macOS clipboard manager and capture studio. Zero telemetry, zero network requests, zero data collection." />
+  <link rel="icon" type="image/png" href="/assets/icon.png" />
+  <style>
+    :root {
+      --bg-0: #040813;
+      --bg-1: #091326;
+      --tint-rgb: 56, 189, 248;
+      --tint-hex: #38BDF8;
+      --ink: #F8FAFC;
+      --ink-muted: rgba(241, 245, 249, 0.76);
+      --ink-soft: rgba(226, 232, 240, 0.56);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      background:
+        radial-gradient(60% 48% at 80% 10%, rgba(var(--tint-rgb), 0.18) 0%, transparent 72%),
+        linear-gradient(180deg, var(--bg-0) 0%, var(--bg-1) 100%);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      line-height: 1.65;
+      padding: 40px 24px 80px;
+    }
+    .wrap { max-width: 740px; margin: 0 auto; }
+    .back {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--tint-hex);
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 28px;
+    }
+    .card {
+      padding: 36px 38px;
+      border-radius: 26px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
+    }
+    h1 { font-size: 34px; letter-spacing: -0.03em; margin-bottom: 8px; }
+    .updated { font-size: 13.5px; color: var(--ink-soft); margin-bottom: 28px; }
+    h2 { font-size: 19px; letter-spacing: -0.015em; margin: 28px 0 10px; color: var(--ink); }
+    p, li { color: var(--ink-muted); font-size: 15.5px; margin-bottom: 12px; }
+    ul { padding-left: 20px; margin-bottom: 14px; }
+    a { color: var(--tint-hex); }
+    .pill {
+      display: inline-block;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(52, 211, 153, 0.14);
+      border: 1px solid rgba(52, 211, 153, 0.35);
+      color: #34D399;
+      font-size: 13px;
+      font-weight: 650;
+      margin-bottom: 20px;
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <a class="back" href="/">← Back to Tuck Me</a>
+    <article class="card">
+      <div class="pill">Data Not Collected · 100% On-Device</div>
+      <h1>Privacy Policy</h1>
+      <p class="updated">Last updated: December 24, 2026</p>
+
+      <p>
+        <strong>Tuck Me</strong> is designed from the ground up to keep everything you copy, capture, or annotate strictly on your Mac. We do not collect, transmit, store, sell, or share any personal data, clipboard history, screenshots, OCR text, or usage analytics.
+      </p>
+
+      <h2>1. Zero Network Requests &amp; Zero Telemetry</h2>
+      <p>
+        Tuck Me makes no outbound network requests. The app does not contain analytics SDKs, crash-reporting trackers, advertising identifiers, or remote servers. The Mac App Store edition runs inside Apple's App Sandbox without network client or server entitlements.
+      </p>
+
+      <h2>2. Local-Only Storage &amp; Automatic Retention</h2>
+      <ul>
+        <li>Your clipboard history, pinned clips, and screenshots are stored locally in your Mac's application data folder using SQLite.</li>
+        <li>Unpinned clipboard items automatically expire after 30 days, and stored media is capped automatically at 500 MB.</li>
+        <li>Sensitive items detected by Secret Shield (such as API keys, JWTs, private keys, payment card numbers, and concealed password-manager copies) are masked on screen and automatically deleted after 60 seconds.</li>
+        <li>You can delete individual items or clear your entire local history at any time from within the app.</li>
+      </ul>
+
+      <h2>3. On-Device Permissions</h2>
+      <ul>
+        <li><strong>Screen Recording:</strong> Requested only when you trigger Region Capture, Window Capture, Live Scrolling Capture, or Screen OCR. All pixel stitching, redaction, and Apple Vision OCR run exclusively on your Mac.</li>
+        <li><strong>Files you select or drag:</strong> Accessed only when you explicitly drag, save, or open them in Tuck Me.</li>
+      </ul>
+
+      <h2>4. Open Source Verification</h2>
+      <p>
+        Tuck Me is open source under the MIT License. You can inspect the complete source code at
+        <a href="https://github.com/joewilsonai/tuck-me" target="_blank" rel="noopener">github.com/joewilsonai/tuck-me</a>.
+      </p>
+
+      <h2>5. Contact</h2>
+      <p>
+        Questions or security reports can be submitted through
+        <a href="https://github.com/joewilsonai/tuck-me/issues" target="_blank" rel="noopener">GitHub Issues</a>
+        or by email at <a href="mailto:joe@joewilson.ai">joe@joewilson.ai</a>.
+      </p>
+    </article>
+  </main>
+</body>
+</html>

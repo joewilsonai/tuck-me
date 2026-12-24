@@ -110,6 +110,8 @@ cat > "$OUT_APP/Contents/Info.plist" << EOF
     <true/>
     <key>NSHumanReadableCopyright</key>
     <string>Copyright © 2026 Joe Wilson. MIT License.</string>
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <false/>
 ${ACCESSIBILITY_PLIST}
     <key>NSScreenCaptureUsageDescription</key>
     <string>Tuck Me uses Screen Recording for Region, Window, Live Scrolling Capture, and local Apple Vision Screen-OCR.</string>
