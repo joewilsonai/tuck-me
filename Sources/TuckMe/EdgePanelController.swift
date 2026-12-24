@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import SwiftUI
 import Carbon
+import TuckMeCore
 
 // MARK: - Spatial Edge & Wiggle Modes
 
@@ -18,7 +19,7 @@ enum WigglePillMode: Equatable {
     case quickSummon
 }
 
-// MARK: - Transparent Floating Panels (Zero Box-in-a-Box!)
+// MARK: - Transparent Floating Panels
 
 final class TuckEdgePanel: NSPanel {
     var allowKeyFocus: Bool = false
@@ -32,7 +33,7 @@ final class WiggleCursorPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-// MARK: - Spatial Edge Panel, Global Hotkeys (⌥V + ⇧⌘4) & Onboarding Orchestrator
+// MARK: - Event-Driven Zero-Idle-CPU Spatial Edge & Hotkey Orchestrator
 
 @MainActor
 final class EdgePanelController: ObservableObject {
@@ -49,7 +50,7 @@ final class EdgePanelController: ObservableObject {
     @Published var isCaptureBarExpanded: Bool = false
     @Published var isDropTargeted: Bool = false
     @Published var isDraggingOut: Bool = false
-    @Published var edgeProximity: CGFloat = 0 // 0..1 magnetic anticipation as cursor nears the screen edge!
+    @Published var edgeProximity: CGFloat = 0
 
     @Published var wiggleMode: WigglePillMode = .hidden
     @Published var isHoveringWigglePill: Bool = false
@@ -68,16 +69,16 @@ final class EdgePanelController: ObservableObject {
     private var collapseWork: DispatchWorkItem?
     private var shrinkPanelWork: DispatchWorkItem?
     private var wiggleDismissWork: DispatchWorkItem?
-    private var mouseMonitorTimer: Timer?
-    private var edgeBumpStart: TimeInterval?
+    private var edgeDwellWork: DispatchWorkItem?
 
     private var hotKeyOptionV: EventHotKeyRef?
-    private var hotKeyShiftCmd4: EventHotKeyRef?
+    private var hotKeyCapture: EventHotKeyRef?
     private var hotKeyHandlerRef: EventHandlerRef?
     private var localKeyMonitor: Any?
     private var globalClickMonitor: Any?
+    private var globalMouseMoveMonitor: Any?
+    private var lastMouseTickTime: TimeInterval = 0
 
-    // Spatial canvas dimensions (transparent NSPanel hosting detached floating Liquid Glass artifacts!)
     private let handleCanvasSize = NSSize(width: 26, height: 120)
     private let peekCanvasSize = NSSize(width: 396, height: 162)
     private let deskCanvasWidth: CGFloat = 392
@@ -88,10 +89,16 @@ final class EdgePanelController: ObservableObject {
         setupWigglePanel()
         installHotKeyHandler()
         registerOptionVHotKey()
+        #if MAC_APP_STORE
+        registerAppStoreCaptureHotKey()
+        #else
         applyShiftCmd4Takeover(TuckPrefs.shared.takeOverShiftCmd4, updateSystemPlist: true)
-        startMouseEdgeMonitor()
+        #endif
+        startEventDrivenMouseMonitor()
         startKeyAndClickMonitors()
+        #if DEBUG || TUCKME_QA
         registerDebugNotifications()
+        #endif
 
         if TuckPrefs.shared.isDeskPinnedOpen {
             transition(to: .desk, animated: false, fromKeyboard: true)
@@ -100,16 +107,23 @@ final class EdgePanelController: ObservableObject {
         }
     }
 
+    deinit {
+        if let m = localKeyMonitor { NSEvent.removeMonitor(m) }
+        if let m = globalClickMonitor { NSEvent.removeMonitor(m) }
+        if let m = globalMouseMoveMonitor { NSEvent.removeMonitor(m) }
+    }
+
     func activeScreen() -> NSScreen {
         let mouse = NSEvent.mouseLocation
         if let hit = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) {
-            currentScreen = hit
+            if hit !== currentScreen {
+                currentScreen = hit
+                AmbientChromaSampler.shared.refresh(for: hit)
+            }
             return hit
         }
         return currentScreen ?? NSScreen.main ?? NSScreen.screens.first!
     }
-
-    // MARK: - Transparent Spatial Panels (Each Card Is Its Own Floating Liquid Glass Tile!)
 
     private func setupEdgePanel() {
         let screen = activeScreen()
@@ -122,7 +136,7 @@ final class EdgePanelController: ObservableObject {
         )
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = false // Individual floating Liquid Glass tiles cast their own optical depth!
+        panel.hasShadow = false
         panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.ignoresMouseEvents = false
@@ -165,11 +179,11 @@ final class EdgePanelController: ObservableObject {
         self.wiggleHost = host
     }
 
-    // MARK: - First-Run Setup & Appearance Guide
+    // MARK: - First-Run Setup & Optical Appearance Guide
 
     func showOnboarding() {
         onboardingPanel?.close()
-        let size = NSSize(width: 548, height: 560)
+        let size = NSSize(width: 560, height: 640)
         let screen = activeScreen()
         let origin = NSPoint(
             x: screen.visibleFrame.midX - size.width / 2,
@@ -211,13 +225,11 @@ final class EdgePanelController: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    // MARK: - Public Cross-File Hooks
+    // MARK: - Public Hooks
 
     func handleNewCapture(item: ClipItem, isBurst: Bool) {
         TuckHaptics.tap(.alignment)
-        if mode == .desk {
-            return
-        }
+        if mode == .desk { return }
         if isBurst {
             transition(to: .desk, animated: true, fromKeyboard: false)
             scheduleAutoCollapseIfNeeded(delay: 5.5)
@@ -229,16 +241,11 @@ final class EdgePanelController: ObservableObject {
 
     func toggleDesk(fromKeyboard: Bool) {
         if mode == .desk {
-            if TuckPrefs.shared.isDeskPinnedOpen {
-                TuckPrefs.shared.isDeskPinnedOpen = false
-            }
+            if TuckPrefs.shared.isDeskPinnedOpen { TuckPrefs.shared.isDeskPinnedOpen = false }
             collapseToHandle(animated: !fromKeyboard)
         } else {
-            // Emil Kowalski's hard rule: keyboard shortcut (⌥V) is instantaneous (0ms)!
             transition(to: .desk, animated: !fromKeyboard, fromKeyboard: fromKeyboard)
-            if fromKeyboard {
-                enableKeyFocusForTyping(activateApp: false)
-            }
+            if fromKeyboard { enableKeyFocusForTyping(activateApp: false) }
         }
     }
 
@@ -288,9 +295,7 @@ final class EdgePanelController: ObservableObject {
     func enableKeyFocusForTyping(activateApp: Bool = true) {
         guard let panel = edgePanel else { return }
         panel.allowKeyFocus = true
-        if activateApp {
-            NSApp.activate(ignoringOtherApps: true)
-        }
+        if activateApp { NSApp.activate(ignoringOtherApps: true) }
         panel.makeKeyAndOrderFront(nil)
     }
 
@@ -305,16 +310,31 @@ final class EdgePanelController: ObservableObject {
     }
 
     func isPointInsideAnyPanel(_ point: NSPoint) -> Bool {
-        if let ep = edgePanel, ep.isVisible, ep.frame.insetBy(dx: -12, dy: -12).contains(point) {
-            return true
-        }
-        if let wp = wigglePanel, wp.isVisible, wp.frame.insetBy(dx: -16, dy: -16).contains(point) {
-            return true
-        }
+        if let ep = edgePanel, ep.isVisible, ep.frame.insetBy(dx: -12, dy: -12).contains(point) { return true }
+        if let wp = wigglePanel, wp.isVisible, wp.frame.insetBy(dx: -16, dy: -16).contains(point) { return true }
         return false
     }
 
-    // MARK: - Wiggle Cursor Pill API (FilePane-Style)
+    func handleDragOutBegan() {
+        isDraggingOut = true
+        collapseWork?.cancel()
+        peekDismissWork?.cancel()
+    }
+
+    func handleDragOutEnded(succeeded: Bool) {
+        isDraggingOut = false
+        if succeeded {
+            TuckHaptics.tap(.generic)
+            ClipStore.shared.flashStatus("Dropped!")
+            if !TuckPrefs.shared.isDeskPinnedOpen {
+                collapseToHandle(animated: true)
+            }
+        } else {
+            scheduleAutoCollapseIfNeeded(delay: 1.4)
+        }
+    }
+
+    // MARK: - Wiggle Cursor Pill API
 
     func showDragWiggleDropPill(near point: NSPoint) {
         TuckHaptics.tap(.alignment)
@@ -361,9 +381,7 @@ final class EdgePanelController: ObservableObject {
 
         var x = point.x - size.width * 0.5
         var y = point.y + 18
-        if y + size.height > vis.maxY - 12 {
-            y = point.y - size.height - 18
-        }
+        if y + size.height > vis.maxY - 12 { y = point.y - size.height - 18 }
         x = min(max(vis.minX + 10, x), vis.maxX - size.width - 10)
         y = min(max(vis.minY + 10, y), vis.maxY - size.height - 10)
 
@@ -400,27 +418,7 @@ final class EdgePanelController: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    // MARK: - Spatial Hover & Liquid Glass Morph Choreography
-
-    func handleDragOutBegan() {
-        isDraggingOut = true
-        collapseWork?.cancel()
-        peekDismissWork?.cancel()
-    }
-
-    func handleDragOutEnded(succeeded: Bool) {
-        isDraggingOut = false
-        if succeeded {
-            TuckHaptics.tap(.generic)
-            ClipStore.shared.flashStatus("Dropped!")
-            if !TuckPrefs.shared.isDeskPinnedOpen {
-                collapseToHandle(animated: true)
-            }
-        } else {
-            // Cancelled drag — keep deck calmly open and resume normal hover auto-collapse
-            scheduleAutoCollapseIfNeeded(delay: 1.4)
-        }
-    }
+    // MARK: - Spatial Hover & Transitions
 
     func panelHoverChanged(_ hovering: Bool) {
         isHoveringPanel = hovering
@@ -436,7 +434,7 @@ final class EdgePanelController: ObservableObject {
             if mode == .peek {
                 schedulePeekDismiss(overrideDelay: 1.0)
             } else if mode == .desk {
-                scheduleAutoCollapseIfNeeded(delay: 0.65)
+                scheduleAutoCollapseIfNeeded(delay: 0.72)
             }
         }
     }
@@ -445,6 +443,7 @@ final class EdgePanelController: ObservableObject {
         peekDismissWork?.cancel()
         collapseWork?.cancel()
         shrinkPanelWork?.cancel()
+        edgeDwellWork?.cancel()
 
         guard let panel = edgePanel else { return }
         let screen = activeScreen()
@@ -454,16 +453,11 @@ final class EdgePanelController: ObservableObject {
 
         lastTransitionWasKeyboard = fromKeyboard
 
-        if !panel.isVisible {
-            panel.orderFrontRegardless()
-        }
+        if !panel.isVisible { panel.orderFrontRegardless() }
 
         if next == .handle {
-            // Smooth fast collapse inside SwiftUI first, then shrink transparent hit-canvas!
             if shouldAnimate {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.94)) {
-                    mode = .handle
-                }
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.94)) { mode = .handle }
                 let work = DispatchWorkItem { [weak self] in
                     guard let self, self.mode == .handle, let p = self.edgePanel else { return }
                     let f = self.targetFrame(for: .handle, on: self.activeScreen())
@@ -480,16 +474,13 @@ final class EdgePanelController: ObservableObject {
                 edgeHost?.frame = NSRect(origin: .zero, size: frame.size)
             }
         } else {
-            // Expand transparent canvas immediately (invisible!), then fire liquid spring choreography!
             panelSize = frame.size
             panel.setFrame(frame, display: true)
             edgeHost?.frame = NSRect(origin: .zero, size: frame.size)
 
             if shouldAnimate {
                 revealToken &+= 1
-                withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
-                    mode = next
-                }
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) { mode = next }
             } else {
                 mode = next
             }
@@ -507,7 +498,6 @@ final class EdgePanelController: ObservableObject {
             return NSRect(x: x, y: y, width: handleCanvasSize.width, height: handleCanvasSize.height)
 
         case .peek:
-            // Spatially anchored right where the Living Edge Sliver rests (zero clash with Notification Center!)
             let x = isRight ? (vis.maxX - peekCanvasSize.width - 4) : (vis.minX + 4)
             let y = vis.midY - peekCanvasSize.height / 2
             return NSRect(x: x, y: y, width: peekCanvasSize.width, height: peekCanvasSize.height)
@@ -560,27 +550,30 @@ final class EdgePanelController: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    // MARK: - Lightweight Edge-Bump, Magnetic Anticipation & Multi-Monitor Tracking
+    // MARK: - Event-Driven Edge-Bump & Magnetic Anticipation (0.0% Idle CPU When Mouse Is Still!)
 
-    private func startMouseEdgeMonitor() {
-        mouseMonitorTimer?.invalidate()
-        mouseMonitorTimer = Timer.scheduledTimer(withTimeInterval: 0.10, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tickMouseMonitor() }
+    private func startEventDrivenMouseMonitor() {
+        guard globalMouseMoveMonitor == nil else { return }
+        globalMouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] ev in
+            let now = ProcessInfo.processInfo.systemUptime
+            let isDragging = ev.type == .leftMouseDragged
+            let loc = NSEvent.mouseLocation
+            Task { @MainActor in
+                guard let self else { return }
+                guard now - self.lastMouseTickTime >= 0.055 else { return }
+                self.lastMouseTickTime = now
+                self.handleMouseMove(mouse: loc, isDragging: isDragging)
+            }
         }
     }
 
-    private func tickMouseMonitor() {
-        let mouse = NSEvent.mouseLocation
+    private func handleMouseMove(mouse: NSPoint, isDragging: Bool) {
         let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? activeScreen()
-        let isDragging = (NSEvent.pressedMouseButtons & 1) != 0
 
         if wiggleMode != .hidden, !isHoveringWigglePill {
             let age = ProcessInfo.processInfo.systemUptime - wiggleShownAt
-            if age > 0.9, let wp = wigglePanel {
-                let expanded = wp.frame.insetBy(dx: -240, dy: -240)
-                if !expanded.contains(mouse) {
-                    hideWigglePill()
-                }
+            if age > 0.9, let wp = wigglePanel, !wp.frame.insetBy(dx: -240, dy: -240).contains(mouse) {
+                hideWigglePill()
             }
         }
 
@@ -588,6 +581,7 @@ final class EdgePanelController: ObservableObject {
             let desired = targetFrame(for: .handle, on: screen)
             if abs(panel.frame.origin.x - desired.origin.x) > 4 || abs(panel.frame.origin.y - desired.origin.y) > 4 {
                 panel.setFrame(desired, display: true)
+                AmbientChromaSampler.shared.refresh(for: screen)
             }
         }
 
@@ -597,7 +591,6 @@ final class EdgePanelController: ObservableObject {
         let isRight = TuckPrefs.shared.edgeSide == .right
         let edgeDist = isRight ? max(0, vis.maxX - mouse.x) : max(0, mouse.x - vis.minX)
 
-        // Subtle magnetic anticipation glow as cursor approaches within 110pt of the handle!
         let nextProx: CGFloat = (mode == .handle && inVerticalBand && edgeDist < 110)
             ? max(0, min(1, (110 - edgeDist) / 110))
             : 0
@@ -607,23 +600,27 @@ final class EdgePanelController: ObservableObject {
 
         let threshold: CGFloat = isDragging ? 14.0 : 3.5
         if mode == .handle && inVerticalBand && edgeDist <= threshold {
-            let now = ProcessInfo.processInfo.systemUptime
-            if let start = edgeBumpStart {
+            if edgeDwellWork == nil {
                 let dwell: TimeInterval = isDragging ? 0.04 : 0.10
-                if now - start >= dwell {
-                    edgeBumpStart = nil
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self, self.mode == .handle else { return }
+                    self.edgeDwellWork = nil
+                    let cur = NSEvent.mouseLocation
+                    let curDist = isRight ? max(0, vis.maxX - cur.x) : max(0, cur.x - vis.minX)
+                    guard curDist <= threshold + 4 else { return }
                     TuckHaptics.tap(.alignment)
-                    transition(to: .desk, animated: true, fromKeyboard: false)
+                    self.transition(to: .desk, animated: true, fromKeyboard: false)
                 }
-            } else {
-                edgeBumpStart = now
+                edgeDwellWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + dwell, execute: work)
             }
         } else {
-            edgeBumpStart = nil
+            edgeDwellWork?.cancel()
+            edgeDwellWork = nil
         }
     }
 
-    // MARK: - Global Carbon Hotkeys (⌥V + Optional ⇧⌘4 Takeover!)
+    // MARK: - Global Carbon Hotkeys (⌥V + Direct ⇧⌘4 / App Store ⇧⌥4)
 
     private func installHotKeyHandler() {
         var eventSpec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -648,7 +645,7 @@ final class EdgePanelController: ObservableObject {
                     if hkID.id == 1 {
                         ctrl.toggleDesk(fromKeyboard: true)
                     } else if hkID.id == 2 {
-                        CaptureEngine.shared.openUnifiedViewfinder(immediateScrollOnRelease: false)
+                        CaptureEngine.shared.openUnifiedViewfinder(immediateMode: .none)
                     }
                 }
                 return noErr
@@ -661,41 +658,49 @@ final class EdgePanelController: ObservableObject {
     }
 
     private func registerOptionVHotKey() {
-        let id = EventHotKeyID(signature: OSType(0x5455434B), id: 1) // 'TUCK' #1
+        let id = EventHotKeyID(signature: OSType(0x5455434B), id: 1)
         RegisterEventHotKey(UInt32(kVK_ANSI_V), UInt32(optionKey), id, GetApplicationEventTarget(), 0, &hotKeyOptionV)
     }
 
+    #if MAC_APP_STORE
+    private func registerAppStoreCaptureHotKey() {
+        let id = EventHotKeyID(signature: OSType(0x5455434B), id: 2)
+        RegisterEventHotKey(UInt32(kVK_ANSI_4), UInt32(shiftKey | optionKey), id, GetApplicationEventTarget(), 0, &hotKeyCapture)
+    }
+    #endif
+
     func applyShiftCmd4Takeover(_ enabled: Bool, updateSystemPlist: Bool = true) {
+        #if !MAC_APP_STORE
         TuckPrefs.shared.takeOverShiftCmd4 = enabled
-        if let ref = hotKeyShiftCmd4 {
+        if let ref = hotKeyCapture {
             UnregisterEventHotKey(ref)
-            hotKeyShiftCmd4 = nil
+            hotKeyCapture = nil
         }
         if updateSystemPlist {
             SystemHotkeyManager.setShiftCmd4Takeover(enabled)
         }
         if enabled {
-            // Brief 180ms settle after symbolic hotkey flip so macOS releases ⇧⌘4 cleanly before we claim it
             DispatchQueue.main.asyncAfter(deadline: .now() + (updateSystemPlist ? 0.25 : 0.0)) { [weak self] in
-                guard let self, TuckPrefs.shared.takeOverShiftCmd4, self.hotKeyShiftCmd4 == nil else { return }
-                let id = EventHotKeyID(signature: OSType(0x5455434B), id: 2) // 'TUCK' #2
+                guard let self, TuckPrefs.shared.takeOverShiftCmd4, self.hotKeyCapture == nil else { return }
+                let id = EventHotKeyID(signature: OSType(0x5455434B), id: 2)
                 RegisterEventHotKey(
                     UInt32(kVK_ANSI_4),
                     UInt32(shiftKey | cmdKey),
                     id,
                     GetApplicationEventTarget(),
                     0,
-                    &self.hotKeyShiftCmd4
+                    &self.hotKeyCapture
                 )
             }
         }
+        #endif
     }
 
     private func startKeyAndClickMonitors() {
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] ev in
             guard let self else { return ev }
             if self.mode == .desk {
-                if ev.keyCode == 53 { // Esc
+                if ev.keyCode == 53 {
                     if ClipStore.shared.editingID != nil {
                         ClipStore.shared.editingID = nil
                         return nil
@@ -712,7 +717,6 @@ final class EdgePanelController: ObservableObject {
                     self.collapseToHandle(animated: false)
                     return nil
                 }
-                // '/' or ⌘F opens morphing Search lens instantly
                 if !self.isSearchFocused && ClipStore.shared.editingID == nil {
                     let isCmdF = ev.modifierFlags.contains(.command) && ev.charactersIgnoringModifiers?.lowercased() == "f"
                     let isSlash = ev.modifierFlags.intersection([.command, .option, .control]).isEmpty && ev.charactersIgnoringModifiers == "/"
@@ -725,7 +729,6 @@ final class EdgePanelController: ObservableObject {
                         return nil
                     }
                 }
-                // 1–9 instant paste when not typing
                 if !self.isSearchFocused, ClipStore.shared.editingID == nil,
                    ev.modifierFlags.intersection([.command, .control, .option]).isEmpty,
                    let chars = ev.charactersIgnoringModifiers, let num = Int(chars), (1...9).contains(num) {
@@ -755,8 +758,9 @@ final class EdgePanelController: ObservableObject {
         }
     }
 
-    // MARK: - Local QA / Live Visual Verification Hooks
+    // MARK: - Dev / QA Hooks (Compiled OUT of Production & App Store Releases!)
 
+    #if DEBUG || TUCKME_QA
     private func registerDebugNotifications() {
         DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("com.joewilson.tuckme.qa"),
@@ -767,13 +771,11 @@ final class EdgePanelController: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 switch cmd {
-                case "desk":
-                    self.transition(to: .desk, animated: false, fromKeyboard: true)
+                case "desk": self.transition(to: .desk, animated: false, fromKeyboard: true)
                 case "desk-capture":
                     self.isCaptureBarExpanded = true
                     self.transition(to: .desk, animated: false, fromKeyboard: true)
-                case "peek":
-                    self.transition(to: .peek, animated: false, fromKeyboard: true)
+                case "peek": self.transition(to: .peek, animated: false, fromKeyboard: true)
                 case "handle":
                     self.isCaptureBarExpanded = false
                     self.transition(to: .handle, animated: false, fromKeyboard: true)
@@ -785,28 +787,23 @@ final class EdgePanelController: ObservableObject {
                 case "wiggle-drop":
                     let s = self.activeScreen().visibleFrame
                     self.showDragWiggleDropPill(near: NSPoint(x: s.midX, y: s.midY))
-                case "hide-wiggle":
-                    self.hideWigglePill()
-                case "onboarding":
-                    self.showOnboarding()
+                case "hide-wiggle": self.hideWigglePill()
+                case "onboarding": self.showOnboarding()
                 case "close-onboarding":
                     self.onboardingPanel?.close()
                     self.onboardingPanel = nil
-                case "viewfinder":
-                    CaptureEngine.shared.openUnifiedViewfinder(immediateScrollOnRelease: false)
-                case "close-viewfinder":
-                    CaptureEngine.shared.dismissViewfinder()
-                    self.restorePanelVisibility()
-                case "theme-airy":
-                    TuckPrefs.shared.glassTheme = .airy
-                case "theme-obsidian":
-                    TuckPrefs.shared.glassTheme = .obsidian
-                case "theme-adaptive":
-                    TuckPrefs.shared.glassTheme = .adaptive
-                default:
-                    break
+                case "theme-airy": TuckPrefs.shared.glassTheme = .airy
+                case "theme-obsidian": TuckPrefs.shared.glassTheme = .obsidian
+                case "theme-adaptive": TuckPrefs.shared.glassTheme = .adaptive
+                case "tint-auto": TuckPrefs.shared.glassTintMode = .auto
+                case "tint-none": TuckPrefs.shared.glassTintMode = .none
+                case "tint-amethyst":
+                    TuckPrefs.shared.glassTintMode = .custom
+                    TuckPrefs.shared.glassTintHex = "#A855F7"
+                default: break
                 }
             }
         }
     }
+    #endif
 }

@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run TuckMeCore Test Suite
+        run: swift test
+
+      - name: Build Direct Release Flavor
+        run: swift build -c release
+
+      - name: Build Mac App Store Sandbox Flavor
+        run: swift build -c release -Xswiftc -DMAC_APP_STORE

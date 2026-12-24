@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import SwiftUI
+import TuckMeCore
 
 @main
 @MainActor
@@ -16,24 +17,40 @@ final class TuckMeApp: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Prevent duplicate instances cleanly
+        let isStudioDemo = CommandLine.arguments.contains("--studio-demo")
         let myBundleID = Bundle.main.bundleIdentifier ?? "com.joewilson.tuckme"
         let others = NSRunningApplication.runningApplications(withBundleIdentifier: myBundleID)
             .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
-        if !others.isEmpty {
-            DistributedNotificationCenter.default().post(
-                name: Notification.Name("com.joewilson.tuckme.qa"),
-                object: "desk"
-            )
+        if !isStudioDemo && !others.isEmpty {
             NSApp.terminate(nil)
             return
         }
 
         _ = ClipStore.shared
-        ClipboardWatcher.shared.start()
-        WiggleDetector.shared.start()
+        _ = AmbientChromaSampler.shared
+        _ = LaunchAtLoginManager.shared
+        if !isStudioDemo {
+            ClipboardWatcher.shared.start()
+            WiggleDetector.shared.start()
+        }
         EdgePanelController.shared.start()
-        setupStatusBarMenu()
+        if !isStudioDemo {
+            setupStatusBarMenu()
+        }
+
+        #if DEBUG
+        if isStudioDemo {
+            // Pre-stage first 2 clips in Queue so the Floating Deal & Merge Queue Capsule shines in the studio shot!
+            let ids = ClipStore.shared.items.filter { !$0.isSecret && !$0.isPinned }.prefix(2).map(\.id)
+            ClipStore.shared.queueIDs = Array(ids)
+            TuckPrefs.shared.glassTheme = .airy
+            TuckPrefs.shared.glassTintMode = .custom
+            TuckPrefs.shared.glassTintHex = "#38BDF8"
+            TuckPrefs.shared.glassTintIntensity = 0.24
+            EdgePanelController.shared.showDesk(animated: false)
+            return
+        }
+        #endif
 
         if CommandLine.arguments.contains("--show-desk") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
@@ -81,7 +98,7 @@ extension TuckMeApp: NSMenuDelegate {
         menu.addItem(.separator())
 
         let captureItem = NSMenuItem(title: "Unified Capture (Snap · Scroll · OCR · Markup)", action: #selector(runRegion), keyEquivalent: "4")
-        captureItem.keyEquivalentModifierMask = [.shift, .command]
+        captureItem.keyEquivalentModifierMask = AppDistribution.isAppStore ? [.shift, .option] : [.shift, .command]
         captureItem.target = self
         menu.addItem(captureItem)
 
@@ -123,7 +140,7 @@ extension TuckMeApp: NSMenuDelegate {
 
     @objc private func openDesk() { EdgePanelController.shared.toggleDesk(fromKeyboard: false) }
     @objc private func togglePinDesk() { EdgePanelController.shared.togglePinDeskOpen() }
-    @objc private func runRegion() { CaptureEngine.shared.openUnifiedViewfinder(immediateScrollOnRelease: false) }
+    @objc private func runRegion() { CaptureEngine.shared.openUnifiedViewfinder(immediateMode: .none) }
     @objc private func runWindow() { CaptureEngine.shared.captureWindow() }
     @objc private func runScroll() { CaptureEngine.shared.startScrollingCapture() }
     @objc private func runOCR() { CaptureEngine.shared.captureOCRText() }

@@ -4,12 +4,26 @@ import PackageDescription
 let package = Package(
     name: "TuckMe",
     platforms: [.macOS("26.0")],
+    products: [
+        .library(name: "TuckMeCore", targets: ["TuckMeCore"]),
+        .executable(name: "TuckMe", targets: ["TuckMe"])
+    ],
     targets: [
-        .executableTarget(
-            name: "TuckMe",
-            path: "Sources/TuckMe",
+        .target(
+            name: "TuckMeCore",
+            path: "Sources/TuckMeCore",
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
+                .linkedFramework("AppKit"),
+                .linkedFramework("SwiftUI"),
+                .linkedFramework("CoreGraphics")
+            ]
+        ),
+        .executableTarget(
+            name: "TuckMe",
+            dependencies: ["TuckMeCore"],
+            path: "Sources/TuckMe",
+            linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("Vision"),
@@ -19,6 +33,11 @@ let package = Package(
                 .linkedFramework("ServiceManagement"),
                 .linkedFramework("UniformTypeIdentifiers")
             ]
+        ),
+        .testTarget(
+            name: "TuckMeCoreTests",
+            dependencies: ["TuckMeCore"],
+            path: "Tests/TuckMeCoreTests"
         )
     ]
 )

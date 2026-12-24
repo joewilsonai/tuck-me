@@ -3,8 +3,9 @@ import AppKit
 import SwiftUI
 import ScreenCaptureKit
 import Vision
+import TuckMeCore
 
-// MARK: - Unified Capture Actions (CleanShot-Killing Single ⇧⌘4 Flow)
+// MARK: - Unified Capture Actions
 
 enum ViewfinderAction {
     case snap
@@ -15,7 +16,13 @@ enum ViewfinderAction {
     case cancel
 }
 
-// MARK: - CleanShot-Beating Capture & 2D-Correlation Scrolling Engine
+enum ViewfinderImmediateMode {
+    case none
+    case scroll
+    case ocr
+}
+
+// MARK: - Dual-Flavor Capture & 2D-Correlation Scrolling Engine (100% Pure ScreenCaptureKit in App Store Build!)
 
 @MainActor
 final class CaptureEngine: ObservableObject {
@@ -26,7 +33,9 @@ final class CaptureEngine: ObservableObject {
     @Published var scrollStitchCount = 0
     @Published var scrollPixelHeight = 0
     @Published var livePreviewImage: NSImage?
-    @Published var scrollHintText: String = "Scroll naturally inside the frame — or tap Auto"
+    @Published var scrollHintText: String = AppDistribution.isAppStore
+        ? "Scroll naturally inside the frame — click Done when finished"
+        : "Scroll naturally inside the frame — or tap Auto"
 
     private var viewfinderWindow: UnifiedViewfinderWindow?
     private var scrollFrameWindow: ScrollFrameBorderWindow?
@@ -35,9 +44,8 @@ final class CaptureEngine: ObservableObject {
     private var scrollCancelRequested = false
     private var scrollKeyMonitor: Any?
 
-    // 1. UNIFIED OPTICAL VIEWFINDER (Triggered by ⇧⌘4, Region button, or Wiggle Quick-Summon!)
-    // Drag a box -> adjust handles -> pick Snap ↵ · Scroll · OCR · Markup · Esc!
-    func openUnifiedViewfinder(immediateScrollOnRelease: Bool = false) {
+    // 1. UNIFIED OPTICAL VIEWFINDER (Triggered by ⇧⌘4 / ⇧⌥4, Region, Scroll, or OCR!)
+    func openUnifiedViewfinder(immediateMode: ViewfinderImmediateMode = .none) {
         if isCapturingScroll {
             finishAndCommitScroll()
             return
@@ -47,7 +55,7 @@ final class CaptureEngine: ObservableObject {
         TuckHaptics.tap(.alignment)
 
         let screen = EdgePanelController.shared.activeScreen()
-        let win = UnifiedViewfinderWindow(screen: screen, immediateScrollOnRelease: immediateScrollOnRelease) { [weak self] action, appKitRect in
+        let win = UnifiedViewfinderWindow(screen: screen, immediateMode: immediateMode) { [weak self] action, appKitRect in
             guard let self else { return }
             self.viewfinderWindow = nil
             switch action {
@@ -87,7 +95,7 @@ final class CaptureEngine: ObservableObject {
     }
 
     func captureRegion() {
-        openUnifiedViewfinder(immediateScrollOnRelease: false)
+        openUnifiedViewfinder(immediateMode: .none)
     }
 
     func startScrollingCapture() {
@@ -95,7 +103,11 @@ final class CaptureEngine: ObservableObject {
             finishAndCommitScroll()
             return
         }
-        openUnifiedViewfinder(immediateScrollOnRelease: true)
+        openUnifiedViewfinder(immediateMode: .scroll)
+    }
+
+    func captureOCRText() {
+        openUnifiedViewfinder(immediateMode: .ocr)
     }
 
     func dismissViewfinder() {
@@ -103,10 +115,28 @@ final class CaptureEngine: ObservableObject {
         viewfinderWindow = nil
     }
 
-    // 2. Window Capture (native Retina shadow-free window pick)
+    // 2. Window Capture (Pure ScreenCaptureKit in App Store; interactive macOS window highlight in Direct!)
     func captureWindow() {
         dismissViewfinder()
         EdgePanelController.shared.hideForCapture()
+
+        #if MAC_APP_STORE
+        Task {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            guard let cgImg = await Self.captureFrontmostWindowCGImage(),
+                  let png = Self.pngData(from: cgImg) else {
+                await MainActor.run {
+                    ClipStore.shared.flashStatus("Window capture needs Screen Recording permission")
+                    EdgePanelController.shared.restorePanelVisibility()
+                }
+                return
+            }
+            await MainActor.run {
+                TuckHaptics.tap(.generic)
+                _ = self.finishImageCapture(png, title: "Window Capture")
+            }
+        }
+        #else
         let tmp = tempCaptureURL(prefix: "window")
         runScreencapture(args: ["-i", "-W", "-o", "-x", tmp.path]) { [weak self] ok in
             guard ok, let data = try? Data(contentsOf: tmp) else {
@@ -118,37 +148,10 @@ final class CaptureEngine: ObservableObject {
             TuckHaptics.tap(.generic)
             self?.finishImageCapture(data, title: "Window Capture")
         }
+        #endif
     }
 
-    // 3. Direct Screen-OCR Grab (opens viewfinder or falls back cleanly)
-    func captureOCRText() {
-        EdgePanelController.shared.hideForCapture()
-        let tmp = tempCaptureURL(prefix: "ocr")
-        runScreencapture(args: ["-i", "-x", tmp.path]) { ok in
-            guard ok else {
-                try? FileManager.default.removeItem(at: tmp)
-                EdgePanelController.shared.restorePanelVisibility()
-                return
-            }
-            Task {
-                let text = await VisionOCR.recognizeText(from: tmp)
-                try? FileManager.default.removeItem(at: tmp)
-                await MainActor.run {
-                    if let text, !text.isEmpty {
-                        TuckHaptics.tap(.generic)
-                        _ = ClipboardWatcher.shared.ingestPlainText(text, sourceApp: "Screen OCR", copyToPasteboard: true, triggerPeek: true)
-                        let words = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
-                        ClipStore.shared.flashStatus("Grabbed \(words) word\(words == 1 ? "" : "s") via OCR")
-                    } else {
-                        ClipStore.shared.flashStatus("No readable text found")
-                        EdgePanelController.shared.restorePanelVisibility()
-                    }
-                }
-            }
-        }
-    }
-
-    // 4. Native Eyedropper Color Picker (macOS NSColorSampler loupe)
+    // 3. Native Eyedropper Color Picker (App-Store-safe NSColorSampler magnifying loupe)
     func captureColor() {
         EdgePanelController.shared.hideForCapture()
         let sampler = NSColorSampler()
@@ -171,7 +174,6 @@ final class CaptureEngine: ObservableObject {
     private func captureRectNow(_ appKitRect: NSRect, screen: NSScreen, openMarkup: Bool) {
         let cgRect = appKitToCGRect(appKitRect, screen: screen)
         Task {
-            // Brief 1-frame settle so viewfinder overlay clears completely
             try? await Task.sleep(nanoseconds: 75_000_000)
             guard let cgImg = await Self.captureRegionCGImage(cgRect: cgRect, excludeOwnApp: true),
                   let png = Self.pngData(from: cgImg) else {
@@ -217,12 +219,14 @@ final class CaptureEngine: ObservableObject {
         }
     }
 
-    // MARK: - CleanShot-Beating Live Click-Through 2D-Correlation Scrolling Capture
+    // MARK: - Live Click-Through 2D-Correlation Scrolling Capture (Powered by TuckMeCore.LiveVerticalStitcher!)
 
     func toggleAutoScroll() {
+        #if !MAC_APP_STORE
         isAutoScrolling.toggle()
         TuckHaptics.tap(.alignment)
         scrollHintText = isAutoScrolling ? "Auto-scrolling… click Done or scroll anytime" : "Scroll naturally inside the frame — or tap Auto"
+        #endif
     }
 
     func finishAndCommitScroll() {
@@ -242,26 +246,24 @@ final class CaptureEngine: ObservableObject {
         scrollStitchCount = 1
         scrollPixelHeight = 0
         livePreviewImage = nil
-        scrollHintText = "Scroll naturally inside the frame — or tap Auto"
+        scrollHintText = AppDistribution.isAppStore
+            ? "Scroll naturally inside the frame — click Done when finished"
+            : "Scroll naturally inside the frame — or tap Auto"
 
-        // Return focus cleanly to the underlying app so trackpad/wheel scrolls it immediately!
         if let prev = ClipboardWatcher.shared.lastActiveExternalApp {
             prev.activate(options: [])
         }
 
-        // Click-through luminous border frame around the capture zone
         let border = ScrollFrameBorderWindow(captureRect: appKitRect)
         border.orderFrontRegardless()
         scrollFrameWindow = border
 
-        // Floating Liquid Glass Live Preview + Controls HUD beside the frame
         showScrollHUD(near: appKitRect, screen: screen)
 
-        // Global Esc / Return monitor while scrolling
         scrollKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] ev in
-            if ev.keyCode == 53 { // Esc
+            if ev.keyCode == 53 {
                 Task { @MainActor in self?.cancelScroll() }
-            } else if ev.keyCode == 36 || ev.keyCode == 76 { // Return / Enter
+            } else if ev.keyCode == 36 || ev.keyCode == 76 {
                 Task { @MainActor in self?.finishAndCommitScroll() }
             }
         }
@@ -274,10 +276,8 @@ final class CaptureEngine: ObservableObject {
             let stitcher = LiveVerticalStitcher()
             var consecutiveStaticAutoSteps = 0
 
-            // Wait 120ms for viewfinder to vanish completely
             try? await Task.sleep(nanoseconds: 120_000_000)
 
-            // Capture anchor frame #1
             guard let firstCG = await Self.captureRegionCGImage(cgRect: cgRect, excludeOwnApp: true) else {
                 await MainActor.run {
                     self.cleanupScrollUI()
@@ -297,15 +297,19 @@ final class CaptureEngine: ObservableObject {
                 self.livePreviewImage = initialRes.preview
             }
 
-            // Continuous ~9 fps live capture + 2D correlation stitch loop!
             while !Task.isCancelled {
                 let autoOn = await MainActor.run { self.isAutoScrolling }
+                #if !MAC_APP_STORE
                 if autoOn {
                     Self.sendSmoothScrollDown(at: scrollCenter)
                     try? await Task.sleep(nanoseconds: 230_000_000)
                 } else {
                     try? await Task.sleep(nanoseconds: 110_000_000)
                 }
+                #else
+                _ = scrollCenter
+                try? await Task.sleep(nanoseconds: 110_000_000)
+                #endif
                 if Task.isCancelled { break }
 
                 guard let frameCG = await Self.captureRegionCGImage(cgRect: cgRect, excludeOwnApp: true) else { continue }
@@ -328,7 +332,6 @@ final class CaptureEngine: ObservableObject {
                     if stepRes.reachedCap { break }
                 } else if autoOn {
                     consecutiveStaticAutoSteps += 1
-                    // Automatically stop Auto-Scroll when bottom of page is reached (3 stagnant ticks)!
                     if consecutiveStaticAutoSteps >= 3 {
                         await MainActor.run {
                             self.isAutoScrolling = false
@@ -348,7 +351,6 @@ final class CaptureEngine: ObservableObject {
                 return
             }
 
-            // Finalize crisp full-Retina stitched PNG!
             let finalData: (Data?, Int, Int) = await Task.detached(priority: .userInitiated) {
                 guard let cg = stitcher.renderFinalImage() else { return (nil, 0, 0) }
                 return (Self.pngData(from: cg), stitcher.segmentCount, cg.height)
@@ -379,8 +381,6 @@ final class CaptureEngine: ObservableObject {
         livePreviewImage = nil
     }
 
-    // MARK: - Helpers
-
     @discardableResult
     private func finishImageCapture(_ pngData: Data, title: String) -> ClipItem {
         ClipboardWatcher.shared.ingestImageData(
@@ -403,6 +403,7 @@ final class CaptureEngine: ObservableObject {
         )
     }
 
+    #if !MAC_APP_STORE
     private func tempCaptureURL(prefix: String) -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("tuckme-\(prefix)-\(UUID().uuidString).png")
     }
@@ -422,13 +423,39 @@ final class CaptureEngine: ObservableObject {
             }
         }
     }
+    #endif
 
     nonisolated static func pngData(from cg: CGImage) -> Data? {
         let rep = NSBitmapImageRep(cgImage: cg)
         return rep.representation(using: .png, properties: [:])
     }
 
-    // MARK: - ScreenCaptureKit Frame Grab (Excluding Tuck Me's Own Overlay Windows!)
+    // MARK: - Pure ScreenCaptureKit Frame & Window Grab
+
+    private static func captureFrontmostWindowCGImage() async -> CGImage? {
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+            let ownBundle = Bundle.main.bundleIdentifier
+            let targetPID = await MainActor.run { ClipboardWatcher.shared.lastActiveExternalApp?.processIdentifier }
+            let candidate = content.windows.first(where: {
+                $0.isOnScreen && $0.frame.width > 120 && $0.frame.height > 120 &&
+                $0.owningApplication?.bundleIdentifier != ownBundle &&
+                (targetPID == nil || $0.owningApplication?.processID == targetPID)
+            }) ?? content.windows.first(where: {
+                $0.isOnScreen && $0.frame.width > 120 && $0.frame.height > 120 &&
+                $0.owningApplication?.bundleIdentifier != ownBundle
+            })
+            guard let window = candidate else { return nil }
+            let filter = SCContentFilter(desktopIndependentWindow: window)
+            let cfg = SCStreamConfiguration()
+            cfg.width = max(1, Int(window.frame.width * 2))
+            cfg.height = max(1, Int(window.frame.height * 2))
+            cfg.showsCursor = false
+            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+        } catch {
+            return nil
+        }
+    }
 
     private static func captureRegionCGImage(cgRect: CGRect, excludeOwnApp: Bool) async -> CGImage? {
         do {
@@ -443,7 +470,9 @@ final class CaptureEngine: ObservableObject {
                 : []
             let filter = SCContentFilter(display: display, excludingApplications: excludedApps, exceptingWindows: [])
             let cfg = SCStreamConfiguration()
-            let scale = await MainActor.run { NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: cgRect.midX, y: $0.frame.midY)) })?.backingScaleFactor ?? 2.0 }
+            let scale = await MainActor.run {
+                NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: cgRect.midX, y: $0.frame.midY)) })?.backingScaleFactor ?? 2.0
+            }
             let localRect = CGRect(
                 x: max(0, cgRect.origin.x - display.frame.origin.x),
                 y: max(0, cgRect.origin.y - display.frame.origin.y),
@@ -457,7 +486,7 @@ final class CaptureEngine: ObservableObject {
             cfg.showsCursor = false
             return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
         } catch {
-            // Reliable fallback if SCK hasn't been granted yet
+            #if !MAC_APP_STORE
             let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("tuckme-sck-\(UUID().uuidString).png")
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
@@ -468,12 +497,15 @@ final class CaptureEngine: ObservableObject {
             guard let img = NSImage(contentsOf: tmp),
                   let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
             return cg
+            #else
+            return nil
+            #endif
         }
     }
 
+    #if !MAC_APP_STORE
     nonisolated private static func sendSmoothScrollDown(at point: CGPoint) {
         let src = CGEventSource(stateID: .combinedSessionState)
-        // Smooth pixel-mode scroll (works cleanly on modern browsers, SwiftUI, AppKit & Electron!)
         for _ in 0..<4 {
             if let ev = CGEvent(scrollWheelEvent2Source: src, units: .pixel, wheelCount: 1, wheel1: -55, wheel2: 0, wheel3: 0) {
                 ev.location = point
@@ -482,6 +514,7 @@ final class CaptureEngine: ObservableObject {
             usleep(22_000)
         }
     }
+    #endif
 
     // MARK: - Floating Liquid Glass Scroll-Capture Live Preview HUD
 
@@ -489,14 +522,9 @@ final class CaptureEngine: ObservableObject {
         scrollHUDPanel?.orderOut(nil)
         let size = NSSize(width: 248, height: 344)
         let vis = screen.visibleFrame
-        // Place neatly right beside the capture frame (right side if room, otherwise left side, else bottom-right)
         var x = rect.maxX + 16
-        if x + size.width > vis.maxX - 10 {
-            x = rect.minX - size.width - 16
-        }
-        if x < vis.minX + 10 {
-            x = vis.maxX - size.width - 16
-        }
+        if x + size.width > vis.maxX - 10 { x = rect.minX - size.width - 16 }
+        if x < vis.minX + 10 { x = vis.maxX - size.width - 16 }
         let y = min(max(vis.minY + 16, rect.midY - size.height / 2), vis.maxY - size.height - 16)
 
         let p = NSPanel(
@@ -521,332 +549,15 @@ final class CaptureEngine: ObservableObject {
     }
 }
 
-// MARK: - 2D Normalized Grayscale Correlation Vertical Stitcher (Sticky-Header/Footer Immune!)
-
-private final class LiveVerticalStitcher: @unchecked Sendable {
-    struct StepResult: @unchecked Sendable {
-        let didAppend: Bool
-        let count: Int
-        let totalHeight: Int
-        let preview: NSImage?
-        let reachedCap: Bool
-    }
-
-    private struct Slice {
-        let image: CGImage
-        let cropTopPx: Int
-        let cropBottomPx: Int // how many pixels clipped from bottom of this slice
-    }
-
-    private struct GrayBand {
-        let width: Int
-        let height: Int
-        let pixels: [UInt8] // row-major 0..255, covering central 72% width (ignores scrollbars!)
-    }
-
-    private var slices: [Slice] = []
-    private var lastFrame: CGImage?
-    private var lastGray: GrayBand?
-    private var detectedStickyTop: Int = 0
-    private var detectedStickyBottom: Int = 0
-    private var accumulatedHeight: Int = 0
-    private let maxTotalHeightPx = 16_000
-    private var lastPreviewBuildTime: TimeInterval = 0
-
-    var segmentCount: Int { slices.count }
-
-    func addFirstFrame(_ cg: CGImage) -> StepResult {
-        slices = [Slice(image: cg, cropTopPx: 0, cropBottomPx: 0)]
-        lastFrame = cg
-        lastGray = downsampleGray(cg)
-        accumulatedHeight = cg.height
-        return StepResult(didAppend: true, count: 1, totalHeight: accumulatedHeight, preview: makeMiniPreview(), reachedCap: false)
-    }
-
-    func tryAppend(_ cg: CGImage) -> StepResult {
-        guard let prevGray = lastGray, let prevCG = lastFrame, cg.width == prevCG.width, cg.height == prevCG.height else {
-            return StepResult(didAppend: false, count: slices.count, totalHeight: accumulatedHeight, preview: nil, reachedCap: false)
-        }
-        if accumulatedHeight >= maxTotalHeightPx {
-            return StepResult(didAppend: false, count: slices.count, totalHeight: accumulatedHeight, preview: nil, reachedCap: true)
-        }
-
-        let curGray = downsampleGray(cg)
-        let h = prevGray.height
-        let w = prevGray.width
-        guard h >= 40, w >= 16 else {
-            return StepResult(didAppend: false, count: slices.count, totalHeight: accumulatedHeight, preview: nil, reachedCap: false)
-        }
-
-        // 1. Check if page moved at all (compare middle 60% of frame)
-        let overallDiff = bandMAD(a: prevGray, yA: h / 5, b: curGray, yB: h / 5, rows: h * 3 / 5)
-        if overallDiff < 2.2 {
-            // Identical frame (user paused scrolling or reached bottom)
-            return StepResult(didAppend: false, count: slices.count, totalHeight: accumulatedHeight, preview: nil, reachedCap: false)
-        }
-
-        // 2. Detect sticky header & sticky footer (static rows at very top / bottom that stayed identical while middle scrolled!)
-        var topStatic = 0
-        let maxStickyTop = h / 4
-        while topStatic < maxStickyTop && rowMAD(a: prevGray, yA: topStatic, b: curGray, yB: topStatic) < 2.6 {
-            topStatic += 1
-        }
-        var bottomStatic = 0
-        let maxStickyBot = h / 4
-        while bottomStatic < maxStickyBot && rowMAD(a: prevGray, yA: h - 1 - bottomStatic, b: curGray, yB: h - 1 - bottomStatic) < 2.6 {
-            bottomStatic += 1
-        }
-        // Keep conservative sticky band once confirmed on scrolling motion
-        if topStatic > 8 { detectedStickyTop = max(detectedStickyTop, min(topStatic + 2, maxStickyTop)) }
-        if bottomStatic > 8 { detectedStickyBottom = max(detectedStickyBottom, min(bottomStatic + 2, maxStickyBot)) }
-
-        let activeTop = detectedStickyTop
-        let activeBottom = h - detectedStickyBottom
-        let activeHeight = activeBottom - activeTop
-        guard activeHeight >= 44 else {
-            return StepResult(didAppend: false, count: slices.count, totalHeight: accumulatedHeight, preview: nil, reachedCap: false)
-        }
-
-        // 3. Pick a high-contrast 24-row anchor strip near the lower half of prevGray's moving region
-        let stripH = min(28, max(16, activeHeight / 6))
-        let preferredAnchor = activeBottom - stripH - max(6, activeHeight / 10)
-        // Ensure anchor has actual visual texture (not pure solid background) — nudge upward if flat!
-        var anchorY = preferredAnchor
-        var bestVar = rowRangeVariance(prevGray, startY: anchorY, rows: stripH)
-        if bestVar < 12.0 {
-            for candidate in stride(from: preferredAnchor, through: activeTop + 12, by: -12) {
-                let v = rowRangeVariance(prevGray, startY: candidate, rows: stripH)
-                if v > bestVar {
-                    bestVar = v
-                    anchorY = candidate
-                    if v >= 24.0 { break }
-                }
-            }
-        }
-
-        // 4. Slide anchor strip upward in curGray (scroll down means content moved UP: yCur < anchorY!)
-        // Coarse pass (step 2 rows) then exact 1-row refinement!
-        let minShift = max(4, activeHeight / 28)
-        let maxShift = activeHeight - stripH - 4
-        guard maxShift > minShift else {
-            return StepResult(didAppend: false, count: slices.count, totalHeight: accumulatedHeight, preview: nil, reachedCap: false)
-        }
-
-        var bestShift = -1
-        var bestErr = Double.greatestFiniteMagnitude
-        for shift in stride(from: minShift, through: maxShift, by: 2) {
-            let yCur = anchorY - shift
-            guard yCur >= activeTop else { break }
-            let err = bandMAD(a: prevGray, yA: anchorY, b: curGray, yB: yCur, rows: stripH)
-            if err < bestErr {
-                bestErr = err
-                bestShift = shift
-            }
-        }
-        // Fine 1-row refinement around coarse winner
-        if bestShift >= minShift {
-            let lo = max(minShift, bestShift - 2)
-            let hi = min(maxShift, bestShift + 2)
-            for shift in lo...hi {
-                let yCur = anchorY - shift
-                guard yCur >= activeTop else { continue }
-                let err = bandMAD(a: prevGray, yA: anchorY, b: curGray, yB: yCur, rows: stripH)
-                if err < bestErr {
-                    bestErr = err
-                    bestShift = shift
-                }
-            }
-        }
-
-        // Reject poor matches (e.g., user scrolled UP or scrolled >95% of frame in one jump)
-        guard bestShift >= minShift, bestErr < 13.5 else {
-            return StepResult(didAppend: false, count: slices.count, totalHeight: accumulatedHeight, preview: nil, reachedCap: false)
-        }
-
-        // Map grayscale row shift cleanly back to exact full-Retina pixel shift!
-        let scaleY = Double(cg.height) / Double(h)
-        let shiftPx = Int(round(Double(bestShift) * scaleY))
-        let stickyBotPx = Int(round(Double(detectedStickyBottom) * scaleY))
-        guard shiftPx >= 8 else {
-            return StepResult(didAppend: false, count: slices.count, totalHeight: accumulatedHeight, preview: nil, reachedCap: false)
-        }
-
-        // Trim the sticky footer off the PREVIOUS slice so only the final frame keeps any sticky footer!
-        if stickyBotPx > 0, var prevSlice = slices.popLast() {
-            let prevDelta = stickyBotPx - prevSlice.cropBottomPx
-            prevSlice = Slice(image: prevSlice.image, cropTopPx: prevSlice.cropTopPx, cropBottomPx: stickyBotPx)
-            slices.append(prevSlice)
-            accumulatedHeight -= max(0, prevDelta)
-        }
-
-        // Append ONLY the newly revealed pixels from the bottom of curFrame!
-        let newSliceTop = max(0, cg.height - stickyBotPx - shiftPx)
-        let addedH = max(0, cg.height - newSliceTop)
-        guard addedH >= 8 else {
-            return StepResult(didAppend: false, count: slices.count, totalHeight: accumulatedHeight, preview: nil, reachedCap: false)
-        }
-
-        slices.append(Slice(image: cg, cropTopPx: newSliceTop, cropBottomPx: 0))
-        accumulatedHeight += addedH
-        lastFrame = cg
-        lastGray = curGray
-
-        // Refresh live mini preview thumbnail at most every 0.22s for silky 60fps HUD
-        let now = ProcessInfo.processInfo.systemUptime
-        var preview: NSImage?
-        if now - lastPreviewBuildTime > 0.22 {
-            lastPreviewBuildTime = now
-            preview = makeMiniPreview()
-        }
-
-        return StepResult(
-            didAppend: true,
-            count: slices.count,
-            totalHeight: accumulatedHeight,
-            preview: preview,
-            reachedCap: accumulatedHeight >= maxTotalHeightPx
-        )
-    }
-
-    func renderFinalImage() -> CGImage? {
-        guard let first = slices.first else { return nil }
-        if slices.count == 1 { return first.image }
-
-        let w = first.image.width
-        let totalH = slices.reduce(0) { acc, s in
-            acc + max(0, s.image.height - s.cropTopPx - s.cropBottomPx)
-        }
-        guard totalH > 0 else { return first.image }
-
-        let cs = CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(
-            data: nil, width: w, height: totalH, bitsPerComponent: 8, bytesPerRow: 0,
-            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return first.image }
-
-        var cursorY = totalH
-        for s in slices {
-            let drawH = s.image.height - s.cropTopPx - s.cropBottomPx
-            guard drawH > 0 else { continue }
-            cursorY -= drawH
-            let cropRect = CGRect(x: 0, y: s.cropTopPx, width: w, height: drawH)
-            if let sub = s.image.cropping(to: cropRect) {
-                ctx.draw(sub, in: CGRect(x: 0, y: cursorY, width: w, height: drawH))
-            }
-        }
-        return ctx.makeImage()
-    }
-
-    private func makeMiniPreview() -> NSImage? {
-        guard let first = slices.first else { return nil }
-        let targetW = 216
-        let aspectScale = Double(targetW) / Double(max(1, first.image.width))
-        let totalSrcH = slices.reduce(0) { $0 + max(0, $1.image.height - $1.cropTopPx - $1.cropBottomPx) }
-        let targetH = min(960, max(40, Int(round(Double(totalSrcH) * aspectScale))))
-        let cs = CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(
-            data: nil, width: targetW, height: targetH, bitsPerComponent: 8, bytesPerRow: 0,
-            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-        ctx.interpolationQuality = .medium
-
-        // Show the latest stitched growth cleanly scaled into preview canvas
-        let drawScale = Double(targetH) / Double(max(1, totalSrcH))
-        var cursorY = Double(targetH)
-        for s in slices {
-            let srcH = s.image.height - s.cropTopPx - s.cropBottomPx
-            guard srcH > 0 else { continue }
-            let dh = Double(srcH) * drawScale
-            cursorY -= dh
-            let cropRect = CGRect(x: 0, y: s.cropTopPx, width: s.image.width, height: srcH)
-            if let sub = s.image.cropping(to: cropRect) {
-                ctx.draw(sub, in: CGRect(x: 0, y: cursorY, width: Double(targetW), height: dh))
-            }
-        }
-        guard let cg = ctx.makeImage() else { return nil }
-        return NSImage(cgImage: cg, size: NSSize(width: targetW, height: targetH))
-    }
-
-    private func downsampleGray(_ cg: CGImage) -> GrayBand {
-        // Crop central 72% horizontally to ignore scrollbars and side window chrome
-        let cropX = Int(Double(cg.width) * 0.14)
-        let cropW = max(16, Int(Double(cg.width) * 0.72))
-        let src = cg.cropping(to: CGRect(x: cropX, y: 0, width: cropW, height: cg.height)) ?? cg
-
-        let dstW = min(144, max(32, cropW / 3))
-        let dstH = min(420, max(48, cg.height / 2))
-        var pixels = [UInt8](repeating: 0, count: dstW * dstH)
-        let cs = CGColorSpaceCreateDeviceGray()
-        pixels.withUnsafeMutableBytes { ptr in
-            if let ctx = CGContext(
-                data: ptr.baseAddress, width: dstW, height: dstH,
-                bitsPerComponent: 8, bytesPerRow: dstW,
-                space: cs, bitmapInfo: CGImageAlphaInfo.none.rawValue
-            ) {
-                ctx.interpolationQuality = .low
-                ctx.draw(src, in: CGRect(x: 0, y: 0, width: dstW, height: dstH))
-            }
-        }
-        return GrayBand(width: dstW, height: dstH, pixels: pixels)
-    }
-
-    private func rowMAD(a: GrayBand, yA: Int, b: GrayBand, yB: Int) -> Double {
-        let w = a.width
-        let offA = yA * w
-        let offB = yB * w
-        var sum = 0
-        for x in 0..<w {
-            sum += abs(Int(a.pixels[offA + x]) - Int(b.pixels[offB + x]))
-        }
-        return Double(sum) / Double(w)
-    }
-
-    private func bandMAD(a: GrayBand, yA: Int, b: GrayBand, yB: Int, rows: Int) -> Double {
-        let w = a.width
-        var sum = 0
-        var count = 0
-        for dy in 0..<rows {
-            let offA = (yA + dy) * w
-            let offB = (yB + dy) * w
-            var x = 0
-            while x < w {
-                sum += abs(Int(a.pixels[offA + x]) - Int(b.pixels[offB + x]))
-                count += 1
-                x += 2 // 2x horizontal stride gives 2x speed with virtually identical correlation accuracy
-            }
-        }
-        return count > 0 ? Double(sum) / Double(count) : 255.0
-    }
-
-    private func rowRangeVariance(_ g: GrayBand, startY: Int, rows: Int) -> Double {
-        let w = g.width
-        var sum = 0
-        var sumSq = 0
-        var n = 0
-        for dy in stride(from: 0, to: rows, by: 2) {
-            let off = (startY + dy) * w
-            for x in stride(from: 0, to: w, by: 4) {
-                let v = Int(g.pixels[off + x])
-                sum += v
-                sumSq += v * v
-                n += 1
-            }
-        }
-        guard n > 1 else { return 0 }
-        let mean = Double(sum) / Double(n)
-        return sqrt(max(0, Double(sumSq) / Double(n) - mean * mean))
-    }
-}
-
 // MARK: - Live Liquid Glass Scroll Capture HUD
 
 private struct LiveScrollHUDView: View {
     @ObservedObject var engine = CaptureEngine.shared
     @ObservedObject var prefs = TuckPrefs.shared
+    @ObservedObject var ambient = AmbientChromaSampler.shared
 
     var body: some View {
         VStack(spacing: 10) {
-            // Header status
             HStack(spacing: 7) {
                 Circle()
                     .fill(Color.green)
@@ -861,7 +572,6 @@ private struct LiveScrollHUDView: View {
                     .foregroundStyle(.secondary)
             }
 
-            // Live Growing Mini Stitched Preview
             ZStack {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(Color.primary.opacity(0.06))
@@ -892,21 +602,22 @@ private struct LiveScrollHUDView: View {
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
 
-            // Liquid Glass Controls
             GlassEffectContainer(spacing: 6) {
                 HStack(spacing: 6) {
-                    Button {
-                        engine.toggleAutoScroll()
-                    } label: {
-                        Label(engine.isAutoScrolling ? "Pause" : "Auto", systemImage: engine.isAutoScrolling ? "pause.fill" : "arrow.down.to.line")
-                            .font(.system(size: 11, weight: .semibold))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 6)
+                    if !AppDistribution.isAppStore {
+                        Button {
+                            engine.toggleAutoScroll()
+                        } label: {
+                            Label(engine.isAutoScrolling ? "Pause" : "Auto", systemImage: engine.isAutoScrolling ? "pause.fill" : "arrow.down.to.line")
+                                .font(.system(size: 11, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(TuckPressButtonStyle())
+                        .glassEffect(engine.isAutoScrolling ? .regular.tint(Color.accentColor.opacity(0.35)).interactive() : prefs.glassTheme.chromeGlass(prefs: prefs, ambient: ambient), in: Capsule())
                     }
-                    .buttonStyle(TuckPressButtonStyle())
-                    .glassEffect(engine.isAutoScrolling ? .regular.tint(Color.accentColor.opacity(0.35)).interactive() : prefs.glassTheme.chromeGlass, in: Capsule())
 
                     Button {
                         engine.finishAndCommitScroll()
@@ -930,13 +641,13 @@ private struct LiveScrollHUDView: View {
                             .frame(width: 26, height: 26)
                     }
                     .buttonStyle(TuckPressButtonStyle())
-                    .glassEffect(prefs.glassTheme.chromeGlass, in: Circle())
+                    .glassEffect(prefs.glassTheme.chromeGlass(prefs: prefs, ambient: ambient), in: Circle())
                 }
             }
         }
         .padding(13)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .glassEffect(prefs.glassTheme.staticGlass, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .glassEffect(prefs.glassTheme.staticGlass(prefs: prefs, ambient: ambient), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .stroke(Color.white.opacity(prefs.glassTheme.rimOpacity), lineWidth: 0.75)
@@ -944,7 +655,7 @@ private struct LiveScrollHUDView: View {
     }
 }
 
-// MARK: - Click-Through Luminous Capture Frame (Allows Native Trackpad/Wheel Scrolling!)
+// MARK: - Click-Through Luminous Capture Frame
 
 final class ScrollFrameBorderWindow: NSPanel {
     init(captureRect: NSRect) {
@@ -955,20 +666,15 @@ final class ScrollFrameBorderWindow: NSPanel {
         backgroundColor = .clear
         hasShadow = false
         level = .screenSaver
-        ignoresMouseEvents = true // CRITICAL: mouse wheel & trackpad pass straight through to the real app!
+        ignoresMouseEvents = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-
-        let view = ScrollBorderView(frame: NSRect(origin: .zero, size: frameRect.size), pad: pad)
-        contentView = view
+        contentView = ScrollBorderView(frame: NSRect(origin: .zero, size: frameRect.size), pad: pad)
     }
 }
 
 private final class ScrollBorderView: NSView {
     let pad: CGFloat
-    init(frame: NSRect, pad: CGFloat) {
-        self.pad = pad
-        super.init(frame: frame)
-    }
+    init(frame: NSRect, pad: CGFloat) { self.pad = pad; super.init(frame: frame) }
     required init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -978,7 +684,6 @@ private final class ScrollBorderView: NSView {
         path.lineWidth = 2.5
         path.stroke()
 
-        // Crisp subtle outer optical glow
         let glowPath = NSBezierPath(roundedRect: inner.insetBy(dx: -2, dy: -2), xRadius: 10, yRadius: 10)
         NSColor.systemGreen.withAlphaComponent(0.26).setStroke()
         glowPath.lineWidth = 4.0
@@ -986,7 +691,7 @@ private final class ScrollBorderView: NSView {
     }
 }
 
-// MARK: - Leica-Grade Unified ⇧⌘4 Optical Viewfinder (Drag + Adjustable Handles + Floating Liquid Glass Action Bar)
+// MARK: - Leica-Grade Unified Optical Viewfinder
 
 @MainActor
 final class UnifiedViewfinderWindow: NSPanel {
@@ -994,11 +699,11 @@ final class UnifiedViewfinderWindow: NSPanel {
     private let onComplete: (ViewfinderAction, NSRect?) -> Void
     private var canvas: ViewfinderCanvasView!
     private var actionBarPanel: NSPanel?
-    private let immediateScrollOnRelease: Bool
+    private let immediateMode: ViewfinderImmediateMode
 
-    init(screen: NSScreen, immediateScrollOnRelease: Bool, onComplete: @escaping (ViewfinderAction, NSRect?) -> Void) {
+    init(screen: NSScreen, immediateMode: ViewfinderImmediateMode, onComplete: @escaping (ViewfinderAction, NSRect?) -> Void) {
         self.screenRef = screen
-        self.immediateScrollOnRelease = immediateScrollOnRelease
+        self.immediateMode = immediateMode
         self.onComplete = onComplete
         super.init(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         isOpaque = false
@@ -1009,14 +714,14 @@ final class UnifiedViewfinderWindow: NSPanel {
 
         canvas = ViewfinderCanvasView(
             frame: NSRect(origin: .zero, size: screen.frame.size),
-            immediateScrollHint: immediateScrollOnRelease
+            immediateMode: immediateMode
         ) { [weak self] localRect, isFinalRelease in
             guard let self else { return }
             if let r = localRect, isFinalRelease {
-                if self.immediateScrollOnRelease {
-                    self.finish(action: .scroll, localRect: r)
-                } else {
-                    self.showActionBar(below: r)
+                switch self.immediateMode {
+                case .scroll: self.finish(action: .scroll, localRect: r)
+                case .ocr: self.finish(action: .ocr, localRect: r)
+                case .none: self.showActionBar(below: r)
                 }
             } else {
                 self.hideActionBar()
@@ -1030,18 +735,16 @@ final class UnifiedViewfinderWindow: NSPanel {
 
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
-        case 53: // Esc
-            finish(action: .cancel, localRect: nil)
-        case 36, 76: // Return / Enter -> instant Snap!
+        case 53: finish(action: .cancel, localRect: nil)
+        case 36, 76:
             if let r = canvas.selectionRect, r.width >= 16, r.height >= 16 {
                 finish(action: .snap, localRect: r)
             }
-        case 49: // Space -> switch to Window Capture mode when nothing dragged yet!
+        case 49:
             if canvas.selectionRect == nil {
                 finish(action: .windowMode, localRect: nil)
             }
-        default:
-            break
+        default: break
         }
     }
 
@@ -1078,12 +781,8 @@ final class UnifiedViewfinderWindow: NSPanel {
         let vis = screenRef.visibleFrame
         var x = globalRect.midX - barSize.width / 2
         var y = globalRect.minY - barSize.height - 12
-        if y < vis.minY + 10 {
-            y = globalRect.maxY + 12
-        }
-        if y + barSize.height > vis.maxY - 10 {
-            y = globalRect.minY + 14
-        }
+        if y < vis.minY + 10 { y = globalRect.maxY + 12 }
+        if y + barSize.height > vis.maxY - 10 { y = globalRect.minY + 14 }
         x = min(max(vis.minX + 12, x), vis.maxX - barSize.width - 12)
 
         let bar = NSPanel(
@@ -1120,6 +819,7 @@ final class UnifiedViewfinderWindow: NSPanel {
 
 private struct ViewfinderActionBarView: View {
     @ObservedObject var prefs = TuckPrefs.shared
+    @ObservedObject var ambient = AmbientChromaSampler.shared
     let onAction: (ViewfinderAction) -> Void
 
     var body: some View {
@@ -1147,7 +847,7 @@ private struct ViewfinderActionBarView: View {
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(TuckPressButtonStyle())
-                .glassEffect(prefs.glassTheme.chromeGlass, in: Circle())
+                .glassEffect(prefs.glassTheme.chromeGlass(prefs: prefs, ambient: ambient), in: Circle())
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
@@ -1158,6 +858,7 @@ private struct ViewfinderActionBarView: View {
 
 private struct ViewfinderPillButton: View {
     @ObservedObject var prefs = TuckPrefs.shared
+    @ObservedObject var ambient = AmbientChromaSampler.shared
     let title: String
     let symbol: String
     let action: () -> Void
@@ -1172,7 +873,7 @@ private struct ViewfinderPillButton: View {
                 .padding(.vertical, 7)
         }
         .buttonStyle(TuckPressButtonStyle())
-        .glassEffect(prefs.glassTheme.chromeGlass, in: Capsule())
+        .glassEffect(prefs.glassTheme.chromeGlass(prefs: prefs, ambient: ambient), in: Capsule())
     }
 }
 
@@ -1191,12 +892,12 @@ private final class ViewfinderCanvasView: NSView {
     var selectionRect: NSRect?
     private var cursorPt: NSPoint = .zero
     private var dragMode: DragMode = .none
-    private let immediateScrollHint: Bool
+    private let immediateMode: ViewfinderImmediateMode
     private let onSelectionChanged: (NSRect?, Bool) -> Void
     private var trackingArea: NSTrackingArea?
 
-    init(frame: NSRect, immediateScrollHint: Bool, onSelectionChanged: @escaping (NSRect?, Bool) -> Void) {
-        self.immediateScrollHint = immediateScrollHint
+    init(frame: NSRect, immediateMode: ViewfinderImmediateMode, onSelectionChanged: @escaping (NSRect?, Bool) -> Void) {
+        self.immediateMode = immediateMode
         self.onSelectionChanged = onSelectionChanged
         super.init(frame: frame)
         cursorPt = NSPoint(x: frame.midX, y: frame.midY)
@@ -1211,9 +912,7 @@ private final class ViewfinderCanvasView: NSView {
         trackingArea = t
     }
 
-    override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .crosshair)
-    }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
 
     override func mouseMoved(with event: NSEvent) {
         cursorPt = convert(event.locationInWindow, from: nil)
@@ -1248,21 +947,15 @@ private final class ViewfinderCanvasView: NSView {
 
         switch dragMode {
         case .creating(let start):
-            selectionRect = NSRect(
-                x: min(start.x, pt.x), y: min(start.y, pt.y),
-                width: abs(pt.x - start.x), height: abs(pt.y - start.y)
-            )
+            selectionRect = NSRect(x: min(start.x, pt.x), y: min(start.y, pt.y), width: abs(pt.x - start.x), height: abs(pt.y - start.y))
         case .moving(let start, let orig):
-            let dx = pt.x - start.x
-            let dy = pt.y - start.y
-            var nr = orig.offsetBy(dx: dx, dy: dy)
+            var nr = orig.offsetBy(dx: pt.x - start.x, dy: pt.y - start.y)
             nr.origin.x = min(max(0, nr.origin.x), bounds.width - nr.width)
             nr.origin.y = min(max(0, nr.origin.y), bounds.height - nr.height)
             selectionRect = nr
         case .resizing(let handle, let orig):
             selectionRect = resizedRect(orig, handle: handle, to: pt)
-        case .none:
-            break
+        case .none: break
         }
         needsDisplay = true
     }
@@ -1315,22 +1008,18 @@ private final class ViewfinderCanvasView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        // Subtle optical smoky veil
         NSColor.black.withAlphaComponent(0.24).setFill()
         bounds.fill()
 
         if let r = selectionRect, r.width > 2, r.height > 2 {
-            // Punch crystal-clear window inside selection
             NSColor.clear.setFill()
             r.fill(using: .copy)
 
-            // Precision luminous frame
             let border = NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4)
             NSColor.white.withAlphaComponent(0.95).setStroke()
             border.lineWidth = 1.5
             border.stroke()
 
-            // Subtle optical rule-of-thirds hairlines while actively dragging
             if case .none = dragMode { } else {
                 NSColor.white.withAlphaComponent(0.22).setStroke()
                 let grid = NSBezierPath()
@@ -1342,11 +1031,9 @@ private final class ViewfinderCanvasView: NSView {
                 grid.stroke()
             }
 
-            // 8 tactile pearl handles
             for h in Handle.allCases {
                 let c = handleCenter(h, in: r)
-                let dot = NSRect(x: c.x - 4.5, y: c.y - 4.5, width: 9, height: 9)
-                let p = NSBezierPath(ovalIn: dot)
+                let p = NSBezierPath(ovalIn: NSRect(x: c.x - 4.5, y: c.y - 4.5, width: 9, height: 9))
                 NSColor.white.setFill()
                 p.fill()
                 NSColor.black.withAlphaComponent(0.32).setStroke()
@@ -1354,11 +1041,9 @@ private final class ViewfinderCanvasView: NSView {
                 p.stroke()
             }
 
-            // Live pixel dimension badge floating cleanly above top-left corner
             let dimStr = "\(Int(r.width)) × \(Int(r.height))" as NSString
             drawFloatingPill(dimStr, at: NSPoint(x: r.minX, y: min(bounds.height - 36, r.maxY + 8)))
         } else {
-            // Precision Leica-style full-screen hairlines before dragging
             NSColor.white.withAlphaComponent(0.24).setStroke()
             let cross = NSBezierPath()
             cross.lineWidth = 0.75
@@ -1366,9 +1051,12 @@ private final class ViewfinderCanvasView: NSView {
             cross.move(to: NSPoint(x: 0, y: cursorPt.y)); cross.line(to: NSPoint(x: bounds.width, y: cursorPt.y))
             cross.stroke()
 
-            let hint = (immediateScrollHint
-                        ? "Drag over the scrollable region to stitch  ·  Esc cancel"
-                        : "Drag region for Snap, Scroll, OCR or Markup  ·  Space window  ·  Esc cancel") as NSString
+            let hint: NSString
+            switch immediateMode {
+            case .scroll: hint = "Drag over the scrollable region to stitch  ·  Esc cancel"
+            case .ocr: hint = "Drag over any text on screen to extract via Apple Vision OCR  ·  Esc cancel"
+            case .none: hint = "Drag region for Snap, Scroll, OCR or Markup  ·  Space window  ·  Esc cancel"
+            }
             let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12.5, weight: .semibold), .foregroundColor: NSColor.white]
             let sz = hint.size(withAttributes: attrs)
             drawFloatingPill(hint, at: NSPoint(x: (bounds.width - sz.width - 24) / 2, y: bounds.height - 76))

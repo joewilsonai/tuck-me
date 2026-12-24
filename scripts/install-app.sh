@@ -1,15 +1,56 @@
 #!/bin/bash
 set -euo pipefail
 
-REPO="/Users/joewilson/CodingProjects/tuck-me"
-APP="/Users/joewilson/Applications/Tuck Me.app"
-SIGN_ID="CC1C3577BD558ADE1C230BCF578AD6739B48FD32"
+# Universal build, bundle & code-sign script for Tuck Me (Direct or App Store flavor)
+# Usage:
+#   ./scripts/install-app.sh [--flavor direct|appstore] [--out /path/to/Tuck\ Me.app] [--qa]
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+FLAVOR="direct"
+OUT_APP="${TUCKME_OUT_APP:-$HOME/Applications/Tuck Me.app}"
+QA_FLAG=""
+VERSION="2.1.0"
+BUILD_NUM="21"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --flavor) FLAVOR="$2"; shift 2 ;;
+    --out) OUT_APP="$2"; shift 2 ;;
+    --qa) QA_FLAG="-Xswiftc -DTUCKME_QA"; shift ;;
+    *) echo "Unknown arg: $1" >&2; exit 1 ;;
+  esac
+done
+
+SWIFT_FLAGS=()
+ENTITLEMENTS="$REPO/Packaging/TuckMe-Direct.entitlements"
+if [[ "$FLAVOR" == "appstore" ]]; then
+  SWIFT_FLAGS+=("-Xswiftc" "-DMAC_APP_STORE")
+  ENTITLEMENTS="$REPO/Packaging/TuckMe-AppStore.entitlements"
+fi
+if [[ -n "$QA_FLAG" ]]; then
+  SWIFT_FLAGS+=("-Xswiftc" "-DTUCKME_QA")
+fi
+
+# Resolve code-signing identity (env override -> Apple Development/Distribution -> ad-hoc '-')
+SIGN_ID="${TUCKME_SIGN_ID:-}"
+if [[ -z "$SIGN_ID" ]]; then
+  if [[ "$FLAVOR" == "appstore" ]]; then
+    SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Distribution/{print $2; exit}')"
+  fi
+  if [[ -z "$SIGN_ID" ]]; then
+    SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/{print $2; exit}')"
+  fi
+  if [[ -z "$SIGN_ID" ]]; then
+    SIGN_ID="-"
+  fi
+fi
 
 cd "$REPO"
-echo "→ Building TuckMe (release)..."
-swift build -c release
+echo "→ Building TuckMe ($FLAVOR, release)..."
+swift build -c release ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"}
 
-BIN="$REPO/.build/release/TuckMe"
+BIN_DIR="$(swift build -c release ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"} --show-bin-path)"
+BIN="$BIN_DIR/TuckMe"
 ICONSET="$REPO/.build/AppIcon.iconset"
 ICNS="$REPO/.build/AppIcon.icns"
 
@@ -18,15 +59,23 @@ rm -rf "$ICONSET" "$ICNS"
 swift "$REPO/scripts/make-icon.swift" "$ICONSET"
 iconutil -c icns "$ICONSET" -o "$ICNS"
 
-echo "→ Assembling $APP..."
-pkill -x TuckMe 2>/dev/null || true
-sleep 0.3
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/TuckMe"
-chmod +x "$APP/Contents/MacOS/TuckMe"
-cp "$ICNS" "$APP/Contents/Resources/AppIcon.icns"
+echo "→ Assembling $OUT_APP..."
+if [[ "$OUT_APP" == "$HOME/Applications/Tuck Me.app" ]]; then
+  pkill -x TuckMe 2>/dev/null || true
+  sleep 0.3
+fi
+mkdir -p "$OUT_APP/Contents/MacOS" "$OUT_APP/Contents/Resources"
+cp "$BIN" "$OUT_APP/Contents/MacOS/TuckMe"
+chmod +x "$OUT_APP/Contents/MacOS/TuckMe"
+cp "$ICNS" "$OUT_APP/Contents/Resources/AppIcon.icns"
 
-cat > "$APP/Contents/Info.plist" << 'EOF'
+ACCESSIBILITY_PLIST=""
+if [[ "$FLAVOR" != "appstore" ]]; then
+  ACCESSIBILITY_PLIST="    <key>NSAccessibilityUsageDescription</key>
+    <string>Tuck Me uses Accessibility for 1-click auto-paste, selection wiggle actions, and optional auto-scrolling capture.</string>"
+fi
+
+cat > "$OUT_APP/Contents/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -48,24 +97,27 @@ cat > "$APP/Contents/Info.plist" << 'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>${BUILD_NUM}</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.productivity</string>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
-    <key>NSAccessibilityUsageDescription</key>
-    <string>Tuck Me uses Accessibility for 1-click auto-paste, selection wiggle actions, and scrolling capture.</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026 Joe Wilson. MIT License.</string>
+${ACCESSIBILITY_PLIST}
     <key>NSScreenCaptureUsageDescription</key>
-    <string>Tuck Me uses Screen Recording for Region, Window, Scrolling Capture, and Screen-OCR text grab.</string>
+    <string>Tuck Me uses Screen Recording for Region, Window, Live Scrolling Capture, and local Apple Vision Screen-OCR.</string>
 </dict>
 </plist>
 EOF
 
-echo "→ Signing $APP with Apple Development cert..."
-codesign --force --deep --options runtime --sign "$SIGN_ID" "$APP"
-codesign --verify --deep --strict --verbose=2 "$APP"
-echo "✓ Built, bundled & signed: $APP"
+echo "→ Signing $OUT_APP ($FLAVOR) with: $SIGN_ID"
+codesign --force --deep --options runtime --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" "$OUT_APP"
+codesign --verify --deep --strict --verbose=2 "$OUT_APP"
+echo "✓ Ready ($FLAVOR): $OUT_APP"

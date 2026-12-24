@@ -1,8 +1,11 @@
 import Foundation
 import AppKit
 import Vision
-import ApplicationServices
 import UniformTypeIdentifiers
+import TuckMeCore
+#if !MAC_APP_STORE
+import ApplicationServices
+#endif
 
 // MARK: - On-Device Apple Vision OCR (Free, Local, Private)
 
@@ -35,7 +38,7 @@ enum VisionOCR {
     }
 }
 
-// MARK: - Clipboard Watcher + Ingest
+// MARK: - Sleep-Aware Clipboard Watcher + Ingest
 
 @MainActor
 final class ClipboardWatcher {
@@ -45,23 +48,47 @@ final class ClipboardWatcher {
     private var lastChangeCount: Int = NSPasteboard.general.changeCount
     private var ignoredChangeCounts: Set<Int> = []
     private(set) var lastActiveExternalApp: NSRunningApplication?
-    private var workspaceObserver: Any?
+    private var observers: [NSObjectProtocol] = []
+    private var isDisplayAsleep = false
 
     func start() {
         lastChangeCount = NSPasteboard.general.changeCount
         trackFrontmostApp()
-        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.trackFrontmostApp() }
-        }
 
+        let nc = NSWorkspace.shared.notificationCenter
+        observers.append(nc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.trackFrontmostApp() }
+        })
+        // Power optimization: pause polling completely while display sleeps (0.0% idle wakeups!)
+        observers.append(nc.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.isDisplayAsleep = true
+                self?.timer?.invalidate()
+                self?.timer = nil
+            }
+        })
+        observers.append(nc.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.isDisplayAsleep = false
+                self?.startTimer()
+            }
+        })
+        startTimer()
+    }
+
+    deinit {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.22, repeats: true) { [weak self] _ in
+        let nc = NSWorkspace.shared.notificationCenter
+        for obs in observers { nc.removeObserver(obs) }
+    }
+
+    private func startTimer() {
+        guard !isDisplayAsleep else { return }
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.poll() }
         }
+        timer?.tolerance = 0.08 // Allow macOS timer coalescing for lower battery impact
     }
 
     func markSelfChangeCount(_ count: Int) {
@@ -103,11 +130,9 @@ final class ClipboardWatcher {
         let concealed = SecretDetector.isConcealed(pasteboard: pb, sourceBundleID: bundleID)
         let now = Date()
 
-        // 1. File URLs (Finder copy, drag, etc.)
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            !urls.isEmpty {
             let paths = urls.map { $0.standardizedFileURL.path }
-            // Single image file copied from Finder -> also treat nicely as file (with thumbnail if image)
             let hash = SmartTransforms.sha256(Data(paths.joined(separator: "\n").utf8))
             let title = paths.count == 1
                 ? URL(fileURLWithPath: paths[0]).lastPathComponent
@@ -124,12 +149,10 @@ final class ClipboardWatcher {
             return stored
         }
 
-        // 2. Image data (PNG / TIFF screenshot or copied image)
         if let pngData = extractPNG(from: pb) {
             return ingestImageData(pngData, title: "Image", sourceApp: appName, bundleID: bundleID, triggerPeek: triggerPeek)
         }
 
-        // 3. Text / Rich Text / URL / Color / Code
         if let rawText = pb.string(forType: .string) {
             let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }
@@ -182,7 +205,6 @@ final class ClipboardWatcher {
         )
         let (stored, _) = ClipStore.shared.ingest(item, triggerPeek: triggerPeek)
 
-        // Run local Apple Vision OCR automatically in background!
         let storedID = stored.id
         if let url = stored.imageURL {
             Task.detached(priority: .utility) {
@@ -207,7 +229,6 @@ final class ClipboardWatcher {
                     Task { @MainActor in
                         let path = url.standardizedFileURL.path
                         let now = Date()
-                        // If dropped file is an image, check whether to store as file or image
                         let item = ClipItem(
                             id: UUID(), kind: .file, createdAt: now, updatedAt: now,
                             contentHash: SmartTransforms.sha256(Data(path.utf8)),
@@ -274,9 +295,7 @@ final class ClipboardWatcher {
     }
 
     private func extractPNG(from pb: NSPasteboard) -> Data? {
-        if let png = pb.data(forType: .png), !png.isEmpty {
-            return png
-        }
+        if let png = pb.data(forType: .png), !png.isEmpty { return png }
         if let tiff = pb.data(forType: .tiff),
            let rep = NSBitmapImageRep(data: tiff),
            let png = rep.representation(using: .png, properties: [:]) {
@@ -286,19 +305,25 @@ final class ClipboardWatcher {
     }
 }
 
-// MARK: - Direct Zero-Focus-Steal Paste Controller
+// MARK: - Dual-Flavor Paste Controller (Direct = 1-Click Auto-Paste; App Store = Clean Copy-to-Paste)
 
 @MainActor
 final class PasteController {
     static let shared = PasteController()
 
     static var hasAccessibilityPermission: Bool {
-        AXIsProcessTrusted()
+        #if MAC_APP_STORE
+        return false
+        #else
+        return AXIsProcessTrusted()
+        #endif
     }
 
     static func requestAccessibilityPrompt() {
+        #if !MAC_APP_STORE
         let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(opts)
+        #endif
     }
 
     func copyToPasteboard(_ item: ClipItem, plainTextOnly: Bool = false, overrideText: String? = nil) {
@@ -315,9 +340,7 @@ final class PasteController {
                 }
             case .file:
                 let urls = item.fileURLs.filter { FileManager.default.fileExists(atPath: $0.path) } as [NSURL]
-                if !urls.isEmpty {
-                    pb.writeObjects(urls)
-                }
+                if !urls.isEmpty { pb.writeObjects(urls) }
             case .color:
                 pb.setString(item.colorHex ?? item.text ?? "", forType: .string)
             case .text, .code, .link, .note:
@@ -335,26 +358,26 @@ final class PasteController {
     func pasteItem(_ item: ClipItem, plainTextOnly: Bool = false, overrideText: String? = nil) {
         copyToPasteboard(item, plainTextOnly: plainTextOnly, overrideText: overrideText)
 
-        // If the Desk isn't pinned open, tuck it away smoothly right as we paste
         if !TuckPrefs.shared.isDeskPinnedOpen {
             EdgePanelController.shared.collapseToHandle()
         }
         EdgePanelController.shared.hideWigglePill()
 
-        // If Tuck Me somehow had key focus (e.g. search/edit), return focus to last external app
         if NSApp.isActive, let target = ClipboardWatcher.shared.lastActiveExternalApp {
             target.activate(options: [])
         }
 
+        #if MAC_APP_STORE
+        ClipStore.shared.flashStatus("Copied — press ⌘V to paste")
+        #else
         guard Self.hasAccessibilityPermission else {
             ClipStore.shared.flashStatus("Copied — grant Accessibility for 1-click auto-paste")
             return
         }
-
-        // Send clean synthetic ⌘V after tiny 55ms settle for window focus
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.055) {
-            Self.sendCommandKey(virtualKey: 9) // kVK_ANSI_V = 9
+            Self.sendCommandKey(virtualKey: 9) // kVK_ANSI_V
         }
+        #endif
     }
 
     func pasteString(_ text: String, label: String = "Pasted") {
@@ -369,16 +392,19 @@ final class PasteController {
         if NSApp.isActive, let target = ClipboardWatcher.shared.lastActiveExternalApp {
             target.activate(options: [])
         }
+        #if MAC_APP_STORE
+        ClipStore.shared.flashStatus("\(label) copied — press ⌘V")
+        #else
         if Self.hasAccessibilityPermission {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.055) {
                 Self.sendCommandKey(virtualKey: 9)
             }
         } else {
-            ClipStore.shared.flashStatus("\(label) (copied to clipboard)")
+            ClipStore.shared.flashStatus("\(label) (copied)")
         }
+        #endif
     }
 
-    /// Deal Mode: pastes item #1 in the Queue and advances to #2!
     func dealNextFromQueue() {
         guard let firstID = ClipStore.shared.queueIDs.first,
               let item = ClipStore.shared.items.first(where: { $0.id == firstID }) else { return }
@@ -388,7 +414,6 @@ final class PasteController {
         ClipStore.shared.flashStatus(rem > 0 ? "Dealt! \(rem) left in queue" : "Queue complete")
     }
 
-    /// Merge Mode: combines all queued text/link/code/OCR items cleanly into one block and pastes!
     func mergeAndPasteQueue(separator: String = "\n\n") {
         let queued = ClipStore.shared.queuedItems
         guard !queued.isEmpty else { return }
@@ -408,6 +433,7 @@ final class PasteController {
         pasteString(merged, label: "Merged \(pieces.count) clips")
     }
 
+    #if !MAC_APP_STORE
     nonisolated static func sendCommandKey(virtualKey: CGKeyCode) {
         let src = CGEventSource(stateID: .combinedSessionState)
         let down = CGEvent(keyboardEventSource: src, virtualKey: virtualKey, keyDown: true)
@@ -417,112 +443,63 @@ final class PasteController {
         down?.post(tap: .cghidEventTap)
         up?.post(tap: .cghidEventTap)
     }
+    #endif
 }
 
-// MARK: - FilePane-Style Wiggle / Shake Gesture Detector (Drag-Wiggle + Selection-Wiggle)
+// MARK: - FilePane-Style Wiggle Detector (Powered by Tested WiggleAnalyzer!)
 
 @MainActor
 final class WiggleDetector {
     static let shared = WiggleDetector()
 
-    private struct Sample {
-        let x: CGFloat
-        let y: CGFloat
-        let t: TimeInterval
-        let isDragging: Bool
-    }
-
-    private var samples: [Sample] = []
+    private let analyzer = WiggleAnalyzer()
     private var globalMonitor: Any?
-    private var localMonitor: Any?
-    private var lastTriggerTime: TimeInterval = 0
 
     func start() {
         guard globalMonitor == nil else { return }
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] ev in
             let loc = NSEvent.mouseLocation
             let dragging = ev.type == .leftMouseDragged
+            let ts = ProcessInfo.processInfo.systemUptime
             Task { @MainActor in
-                self?.record(point: loc, isDragging: dragging)
+                self?.record(point: loc, isDragging: dragging, timestamp: ts)
             }
         }
     }
 
     func stop() {
         if let m = globalMonitor { NSEvent.removeMonitor(m); globalMonitor = nil }
-        if let m = localMonitor { NSEvent.removeMonitor(m); localMonitor = nil }
     }
 
-    private func record(point: NSPoint, isDragging: Bool) {
+    deinit {
+        if let m = globalMonitor { NSEvent.removeMonitor(m) }
+    }
+
+    private func record(point: NSPoint, isDragging: Bool, timestamp: TimeInterval) {
         guard TuckPrefs.shared.wiggleEnabled, !TuckPrefs.shared.isPaused else { return }
         if isDragging && !TuckPrefs.shared.dragWiggleEnabled { return }
         if !isDragging && !TuckPrefs.shared.selectionWiggleEnabled { return }
 
-        // Don't wiggle-trigger while cursor is already inside Tuck Me's own panels
         if EdgePanelController.shared.isPointInsideAnyPanel(point) {
-            samples.removeAll(keepingCapacity: true)
+            analyzer.reset()
             return
         }
 
-        let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastTriggerTime > 1.35 else { return }
-
-        samples.append(Sample(x: point.x, y: point.y, t: now, isDragging: isDragging))
-        // Keep a crisp 480ms rolling window
-        let cutoff = now - 0.48
-        if let firstValid = samples.firstIndex(where: { $0.t >= cutoff }), firstValid > 0 {
-            samples.removeFirst(firstValid)
-        }
-        guard samples.count >= 6 else { return }
-
-        // Detect deliberate horizontal shake: 3+ clean direction reversals, each stroke >= minStroke
-        // Sensitivity 0.0 (strict) -> 1.0 (sensitive)
-        let sens = TuckPrefs.shared.wiggleSensitivity
-        let minStroke: CGFloat = 46 - CGFloat(sens) * 20 // 26pt..46pt
-        let requiredReversals = 3
-
-        var reversals = 0
-        var lastDir = 0 // -1 left, +1 right
-        var pivotX = samples[0].x
-        var totalX: CGFloat = 0
-        var totalY: CGFloat = 0
-
-        for i in 1..<samples.count {
-            let dx = samples[i].x - samples[i - 1].x
-            let dy = samples[i].y - samples[i - 1].y
-            totalX += abs(dx)
-            totalY += abs(dy)
-
-            let deltaFromPivot = samples[i].x - pivotX
-            if abs(deltaFromPivot) >= minStroke {
-                let dir = deltaFromPivot > 0 ? 1 : -1
-                if lastDir != 0 && dir != lastDir {
-                    reversals += 1
-                }
-                lastDir = dir
-                pivotX = samples[i].x
-            }
-        }
-
-        // Guard against random diagonal/circular movement: horizontal travel must dominate
-        guard reversals >= requiredReversals, totalX > minStroke * 3.2, totalX > totalY * 1.45 else {
-            return
-        }
-
-        lastTriggerTime = now
-        samples.removeAll(keepingCapacity: true)
+        let sample = WiggleAnalyzer.Sample(x: point.x, y: point.y, timestamp: timestamp, isDragging: isDragging)
+        guard analyzer.ingest(sample, sensitivity: TuckPrefs.shared.wiggleSensitivity) else { return }
 
         if isDragging {
-            // DRAG-WIGGLE (FilePane / Yoink magic): bloom Drop Pill right next to cursor + peek Edge Strip!
             EdgePanelController.shared.showDragWiggleDropPill(near: point)
         } else {
-            // SELECTION-WIGGLE: grab active selection (AX text / Finder file / synthetic ⌘C) and bloom FilePane Action Pill!
             handleSelectionWiggle(at: point)
         }
     }
 
     private func handleSelectionWiggle(at point: NSPoint) {
-        // 1. Try instant zero-side-effect Accessibility selected text read first!
+        #if MAC_APP_STORE
+        // Sandbox-clean: summon the Quick Capture & Desk Pill directly beside cursor!
+        EdgePanelController.shared.showQuickSummonPill(near: point)
+        #else
         if let axText = readAccessibilitySelectedText(), !axText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let front = NSWorkspace.shared.frontmostApplication
             if let item = ClipboardWatcher.shared.ingestPlainText(axText, sourceApp: front?.localizedName, copyToPasteboard: true, triggerPeek: false) {
@@ -531,10 +508,9 @@ final class WiggleDetector {
             }
         }
 
-        // 2. If Accessibility is granted, trigger a crisp non-intrusive ⌘C to capture highlighted text/image/Finder file!
         if PasteController.hasAccessibilityPermission {
             let beforeCount = NSPasteboard.general.changeCount
-            PasteController.sendCommandKey(virtualKey: 8) // kVK_ANSI_C = 8
+            PasteController.sendCommandKey(virtualKey: 8) // kVK_ANSI_C
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
                 let pb = NSPasteboard.general
                 if pb.changeCount != beforeCount {
@@ -544,15 +520,15 @@ final class WiggleDetector {
                         return
                     }
                 }
-                // Nothing was selected -> gracefully summon the Quick Capture & Desk Pill at cursor so the wiggle always rewards you!
                 EdgePanelController.shared.showQuickSummonPill(near: point)
             }
         } else {
-            // No Accessibility yet -> summon the Quick Capture & Desk Pill right at cursor!
             EdgePanelController.shared.showQuickSummonPill(near: point)
         }
+        #endif
     }
 
+    #if !MAC_APP_STORE
     private func readAccessibilitySelectedText() -> String? {
         guard PasteController.hasAccessibilityPermission else { return nil }
         let systemWide = AXUIElementCreateSystemWide()
@@ -567,4 +543,5 @@ final class WiggleDetector {
         }
         return nil
     }
+    #endif
 }

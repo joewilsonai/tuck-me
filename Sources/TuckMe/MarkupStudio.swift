@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import CoreImage
+import TuckMeCore
 
 // MARK: - Inline Screenshot Markup / Redact / Crop Studio
 

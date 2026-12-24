@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+import TuckMeCore
 
 // MARK: - Transparent Native AppKit Drag-Out + First-Mouse Click Overlay (Zero Nested Hosting — Pure SwiftUI Text Wrapping!)
 

@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+import TuckMeCore
 
 // MARK: - Spatial Optical Root (Zero Box-in-a-Box — Pure Detached macOS 27 Liquid Glass!)
 
@@ -50,6 +51,7 @@ private struct LivingEdgeSliver: View {
     @ObservedObject var store = ClipStore.shared
     @ObservedObject var edge = EdgePanelController.shared
     @ObservedObject var prefs = TuckPrefs.shared
+    @ObservedObject var ambient = AmbientChromaSampler.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var ambientChroma: Color {
@@ -59,7 +61,7 @@ private struct LivingEdgeSliver: View {
             if latest.kind == .color, let hex = latest.colorHex { return Color(hex: hex) }
         }
         if !store.queueIDs.isEmpty { return .accentColor }
-        return Color.white
+        return prefs.glassTheme.activeTintColor ?? Color.white
     }
 
     var body: some View {
@@ -278,6 +280,7 @@ private struct SpatialDeckView: View {
     @ObservedObject var store = ClipStore.shared
     @ObservedObject var edge = EdgePanelController.shared
     @ObservedObject var prefs = TuckPrefs.shared
+    @ObservedObject var ambient = AmbientChromaSampler.shared
     @ObservedObject var capture = CaptureEngine.shared
     @Namespace private var cmdNS
     @State private var appeared = false
@@ -300,8 +303,8 @@ private struct SpatialDeckView: View {
                     ))
             }
 
-            // Gentle floating Accessibility Pill ONLY if missing
-            if !PasteController.hasAccessibilityPermission {
+            // Gentle floating Accessibility Pill ONLY in Direct build if missing
+            if !AppDistribution.isAppStore && !PasteController.hasAccessibilityPermission {
                 HStack(spacing: 8) {
                     Image(systemName: "hand.tap.fill")
                         .font(.system(size: 11.5, weight: .semibold))
@@ -514,13 +517,13 @@ private struct SpatialDeckView: View {
                     // Unified Capture Viewfinder Pill (Tap for ⇧⌘4 Viewfinder, Chevron morphs Capture Instruments!)
                     HStack(spacing: 0) {
                         Button {
-                            CaptureEngine.shared.openUnifiedViewfinder(immediateScrollOnRelease: false)
+                            CaptureEngine.shared.openUnifiedViewfinder(immediateMode: .none)
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: capture.isCapturingScroll ? "record.circle" : "viewfinder")
                                     .font(.system(size: 12.5, weight: .semibold))
                                     .foregroundStyle(capture.isCapturingScroll ? Color.green : .primary)
-                                Text(prefs.takeOverShiftCmd4 ? "⇧⌘4" : "Shot")
+                                Text(AppDistribution.isAppStore ? "⇧⌥4" : (prefs.takeOverShiftCmd4 ? "⇧⌘4" : "Shot"))
                                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                                     .foregroundStyle(.secondary)
                             }
@@ -592,7 +595,7 @@ private struct SpatialDeckView: View {
             HStack(spacing: 6) {
                 SpatialChip(title: "Region", symbol: "viewfinder") {
                     edge.isCaptureBarExpanded = false
-                    CaptureEngine.shared.openUnifiedViewfinder(immediateScrollOnRelease: false)
+                    CaptureEngine.shared.openUnifiedViewfinder(immediateMode: .none)
                 }
                 SpatialChip(title: "Scroll", symbol: "arrow.up.and.down.text.horizontal", active: capture.isCapturingScroll) {
                     edge.isCaptureBarExpanded = false
@@ -648,6 +651,7 @@ private struct SpatialArtifactCard: View {
 
     @ObservedObject var store = ClipStore.shared
     @ObservedObject var prefs = TuckPrefs.shared
+    @ObservedObject var ambient = AmbientChromaSampler.shared
     @ObservedObject var thumbCache = ThumbnailCache.shared
     @State private var isHovered = false
     @State private var pastePulse = false
@@ -830,13 +834,14 @@ private struct SpatialArtifactCard: View {
                     lineWidth: lw
                 )
         } else {
-            // Ultra-Airy Fresnel Crystal Specular Rim (bright top-left catchlight fading softly to bottom-right)
+            // Ultra-Airy Fresnel Crystal Specular Rim (blends subtly with active Auto-Blend / Custom tint!)
+            let tintEdge = prefs.glassTheme.activeTintColor ?? Color.cyan
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .stroke(
                     LinearGradient(
                         colors: [
                             rimTopColor,
-                            prefs.glassTheme == .airy ? Color.cyan.opacity(isHovered ? 0.34 : 0.18) : Color.white.opacity(0.14),
+                            prefs.glassTheme == .airy ? tintEdge.opacity(isHovered ? 0.42 : 0.24) : tintEdge.opacity(0.16),
                             Color.white.opacity(isHovered ? 0.16 : 0.06)
                         ],
                         startPoint: .topLeading,
@@ -1455,7 +1460,7 @@ struct WigglePillView: View {
                         HStack(spacing: 5) {
                             SpatialChip(title: "Capture", symbol: "viewfinder") {
                                 edge.hideWigglePill()
-                                CaptureEngine.shared.openUnifiedViewfinder(immediateScrollOnRelease: false)
+                                CaptureEngine.shared.openUnifiedViewfinder(immediateMode: .none)
                             }
                             SpatialChip(title: "Scroll", symbol: "arrow.up.and.down.text.horizontal") {
                                 edge.hideWigglePill()
@@ -1507,33 +1512,173 @@ struct WigglePillView: View {
     }
 }
 
+// MARK: - Glass Tint & Auto-Blend Wallpaper Swatch Strip (Shared by Onboarding & Settings)
+
+private struct GlassTintControlView: View {
+    @ObservedObject var prefs = TuckPrefs.shared
+    @ObservedObject var ambient = AmbientChromaSampler.shared
+    var compact: Bool = false
+
+    private let presets = ["#38BDF8", "#A855F7", "#F472B6", "#34D399", "#F59E0B", "#FB7185"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: compact ? 7 : 9) {
+            HStack(spacing: 6) {
+                Text("Glass Tint")
+                    .font(.system(size: compact ? 11.5 : 12.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if prefs.glassTintMode == .auto {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(ambient.ambientColor)
+                            .frame(width: 8, height: 8)
+                            .shadow(color: ambient.ambientColor.opacity(0.7), radius: 3)
+                        Text("Blending with wallpaper")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                } else if prefs.glassTintMode == .custom {
+                    Text(prefs.glassTintHex)
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Pure clear")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            HStack(spacing: compact ? 6 : 8) {
+                // Auto-Blend Wallpaper Pill
+                Button {
+                    TuckHaptics.tap(.alignment)
+                    AmbientChromaSampler.shared.refresh()
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                        prefs.glassTintMode = .auto
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(
+                                AngularGradient(
+                                    colors: [.cyan, .purple, .pink, .orange, .mint, .cyan],
+                                    center: .center
+                                )
+                            )
+                            .frame(width: 12, height: 12)
+                        Text("Auto")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                }
+                .buttonStyle(TuckPressButtonStyle())
+                .glassEffect(
+                    prefs.glassTintMode == .auto ? .regular.tint(ambient.ambientColor.opacity(0.35)).interactive() : prefs.glassTheme.chromeGlass,
+                    in: Capsule()
+                )
+                .overlay(Capsule().stroke(prefs.glassTintMode == .auto ? ambient.ambientColor : Color.white.opacity(0.18), lineWidth: prefs.glassTintMode == .auto ? 1.5 : 0.7))
+
+                // Clear (No Tint) Pill
+                Button {
+                    TuckHaptics.tap(.alignment)
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                        prefs.glassTintMode = .none
+                    }
+                } label: {
+                    Text("Clear")
+                        .font(.system(size: 11, weight: .semibold))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                }
+                .buttonStyle(TuckPressButtonStyle())
+                .glassEffect(prefs.glassTheme.chromeGlass, in: Capsule())
+                .overlay(Capsule().stroke(prefs.glassTintMode == .none ? Color.accentColor : Color.white.opacity(0.18), lineWidth: prefs.glassTintMode == .none ? 1.5 : 0.7))
+
+                Spacer(minLength: 2)
+
+                // Curated Optical Jewel Swatches
+                ForEach(presets, id: \.self) { hex in
+                    let isChosen = prefs.glassTintMode == .custom && prefs.glassTintHex.uppercased() == hex
+                    Button {
+                        TuckHaptics.tap(.alignment)
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            prefs.glassTintMode = .custom
+                            prefs.glassTintHex = hex
+                        }
+                    } label: {
+                        Circle()
+                            .fill(Color(hex: hex))
+                            .frame(width: compact ? 16 : 19, height: compact ? 16 : 19)
+                            .overlay(
+                                Circle()
+                                    .stroke(Color.white.opacity(isChosen ? 0.95 : 0.28), lineWidth: isChosen ? 2 : 0.75)
+                            )
+                            .scaleEffect(isChosen ? 1.15 : 1.0)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // Native macOS Custom Color Picker
+                ColorPicker("", selection: Binding(
+                    get: { Color(hex: prefs.glassTintHex) },
+                    set: { newCol in
+                        if let ns = NSColor(newCol).usingColorSpace(.sRGB) {
+                            prefs.glassTintMode = .custom
+                            prefs.glassTintHex = ns.hexString
+                        }
+                    }
+                ), supportsOpacity: false)
+                .labelsHidden()
+                .frame(width: 22, height: 22)
+            }
+
+            if prefs.glassTintMode != .none {
+                HStack(spacing: 8) {
+                    Text("Tint Strength")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Slider(value: $prefs.glassTintIntensity, in: 0.06...0.52)
+                    Text("\(Int(round(prefs.glassTintIntensity * 100)))%")
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(width: 30, alignment: .trailing)
+                }
+            }
+        }
+    }
+}
+
 // MARK: - First-Run Singularity Setup & Appearance Sheet
 
 struct OnboardingSheetView: View {
     @ObservedObject var prefs = TuckPrefs.shared
     @ObservedObject var edge = EdgePanelController.shared
+    @ObservedObject var ambient = AmbientChromaSampler.shared
+    @ObservedObject var loginMgr = LaunchAtLoginManager.shared
     let onFinish: () -> Void
     let onDismiss: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            // Hero Header + Clean Floating Close Orb (No Misplaced Window Traffic Lights!)
+        VStack(alignment: .leading, spacing: 15) {
             HStack(alignment: .top, spacing: 14) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .fill(
                             LinearGradient(
-                                colors: [Color.accentColor, Color.cyan.opacity(0.85)],
+                                colors: [prefs.glassTheme.activeTintColor ?? Color.accentColor, Color.accentColor],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
                         )
-                        .frame(width: 52, height: 52)
+                        .frame(width: 50, height: 50)
                     Image(systemName: "paperclip")
-                        .font(.system(size: 24, weight: .bold))
+                        .font(.system(size: 23, weight: .bold))
                         .foregroundStyle(.white)
                 }
-                .shadow(color: Color.accentColor.opacity(0.45), radius: 14, y: 4)
+                .shadow(color: (prefs.glassTheme.activeTintColor ?? Color.accentColor).opacity(0.45), radius: 14, y: 4)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Tuck Me")
@@ -1557,7 +1702,7 @@ struct OnboardingSheetView: View {
             }
 
             // 1. Live Optical Glass Theme Picker
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 7) {
                 Text("Glass Material")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(.secondary)
@@ -1584,8 +1729,8 @@ struct OnboardingSheetView: View {
                                         .lineLimit(3)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
-                                .frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
-                                .padding(11)
+                                .frame(maxWidth: .infinity, minHeight: 80, alignment: .topLeading)
+                                .padding(10)
                             }
                             .buttonStyle(TuckPressButtonStyle())
                             .glassEffect(theme.cardGlass, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -1598,74 +1743,98 @@ struct OnboardingSheetView: View {
                 }
             }
 
-            // 2. Capture Shortcut Takeover Option (Clean & Reversible!)
-            HStack(spacing: 12) {
-                Image(systemName: "viewfinder")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(Color.accentColor.opacity(0.15)))
+            // 2. Glass Tint & Auto-Blend with Desktop Wallpaper!
+            GlassTintControlView(compact: false)
+                .padding(13)
+                .glassEffect(prefs.glassTheme.chromeGlass, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Take over macOS ⇧⌘4 Capture")
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text("Drag any region → instant Snap, Live Scroll Stitch, OCR, or Markup. Reversibly restores stock ⇧⌘4 anytime.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer()
-                Toggle("", isOn: Binding(
-                    get: { prefs.takeOverShiftCmd4 },
-                    set: { edge.applyShiftCmd4Takeover($0, updateSystemPlist: true) }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-            }
-            .padding(14)
-            .glassEffect(prefs.glassTheme.chromeGlass, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            // 3. Capture Shortcut Row (Direct: reversible ⇧⌘4 takeover; App Store: ⇧⌥4 info)
+            if !AppDistribution.isAppStore {
+                HStack(spacing: 12) {
+                    Image(systemName: "viewfinder")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(Color.accentColor.opacity(0.15)))
 
-            // 3. Permissions & Trackpad Haptics Row
-            HStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: PasteController.hasAccessibilityPermission ? "checkmark.seal.fill" : "hand.tap.fill")
-                        .foregroundStyle(PasteController.hasAccessibilityPermission ? Color.green : Color.orange)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Accessibility")
-                            .font(.system(size: 12, weight: .semibold))
-                        Text(PasteController.hasAccessibilityPermission ? "Ready for 1-click paste" : "Needed for auto-paste & wiggle")
-                            .font(.system(size: 10.5))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Take over macOS ⇧⌘4 Capture")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("Drag any region → instant Snap, Live Scroll Stitch, OCR, or Markup. Reversibly restores stock ⇧⌘4 anytime.")
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
-                    if !PasteController.hasAccessibilityPermission {
-                        Button("Grant") { PasteController.requestAccessibilityPrompt() }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                    }
+                    Toggle("", isOn: Binding(
+                        get: { prefs.takeOverShiftCmd4 },
+                        set: { edge.applyShiftCmd4Takeover($0, updateSystemPlist: true) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
                 }
-                .padding(11)
-                .glassEffect(prefs.glassTheme.chromeGlass, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(12)
+                .glassEffect(prefs.glassTheme.chromeGlass, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
 
-                Toggle(isOn: $prefs.hapticsEnabled) {
+            // 4. Launch at Login + Accessibility / Haptics Row
+            HStack(spacing: 9) {
+                Toggle(isOn: Binding(
+                    get: { loginMgr.isEnabled },
+                    set: { loginMgr.setEnabled($0) }
+                )) {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Haptics")
+                        Text("Launch at Login")
                             .font(.system(size: 12, weight: .semibold))
-                        Text("Trackpad ticks")
+                        Text("Always ready")
                             .font(.system(size: 10.5))
                             .foregroundStyle(.secondary)
                     }
                 }
                 .toggleStyle(.switch)
                 .padding(11)
-                .frame(width: 170)
                 .glassEffect(prefs.glassTheme.chromeGlass, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                if !AppDistribution.isAppStore {
+                    HStack(spacing: 8) {
+                        Image(systemName: PasteController.hasAccessibilityPermission ? "checkmark.seal.fill" : "hand.tap.fill")
+                            .foregroundStyle(PasteController.hasAccessibilityPermission ? Color.green : Color.orange)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Accessibility")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(PasteController.hasAccessibilityPermission ? "1-click paste on" : "Auto-paste & wiggle")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 2)
+                        if !PasteController.hasAccessibilityPermission {
+                            Button("Grant") { PasteController.requestAccessibilityPrompt() }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.mini)
+                        }
+                    }
+                    .padding(11)
+                    .glassEffect(prefs.glassTheme.chromeGlass, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                } else {
+                    Toggle(isOn: $prefs.hapticsEnabled) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Haptics")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text("Trackpad ticks")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .toggleStyle(.switch)
+                    .padding(11)
+                    .glassEffect(prefs.glassTheme.chromeGlass, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
             HStack {
-                Text("Bump right edge · ⌥V · ⇧⌘4 · Wiggle over selection")
+                Text("Bump right edge · ⌥V · \(AppDistribution.defaultCaptureShortcutLabel) · Wiggle gesture")
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -1680,14 +1849,17 @@ struct OnboardingSheetView: View {
                 .glassEffect(.regular.tint(Color.accentColor.opacity(0.88)).interactive(), in: Capsule())
             }
         }
-        .padding(24)
+        .padding(22)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .glassEffect(.regular.tint(Color(nsColor: .windowBackgroundColor).opacity(0.32)), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .glassEffect(
+            .regular.tint((prefs.glassTheme.activeTintColor ?? Color(nsColor: .windowBackgroundColor)).opacity(prefs.glassTintMode == .none ? 0.28 : prefs.glassTintIntensity * 0.55)),
+            in: RoundedRectangle(cornerRadius: 28, style: .continuous)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .stroke(
                     LinearGradient(
-                        colors: [Color.white.opacity(0.55), Color.white.opacity(0.10)],
+                        colors: [(prefs.glassTheme.activeTintColor ?? Color.white).opacity(0.55), Color.white.opacity(0.10)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
@@ -1703,12 +1875,20 @@ struct TuckSettingsView: View {
     @ObservedObject var prefs = TuckPrefs.shared
     @ObservedObject var store = ClipStore.shared
     @ObservedObject var edge = EdgePanelController.shared
+    @ObservedObject var ambient = AmbientChromaSampler.shared
+    @ObservedObject var loginMgr = LaunchAtLoginManager.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 11) {
             HStack {
                 Text("Tuck Me")
                     .font(.system(size: 14, weight: .semibold))
+                Text(AppDistribution.flavorName)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Button("Setup Guide") {
                     edge.isSettingsPresented = false
@@ -1731,6 +1911,11 @@ struct TuckSettingsView: View {
                 .pickerStyle(.segmented)
             }
 
+            // Glass Tint & Auto-Blend with Desktop Wallpaper!
+            GlassTintControlView(compact: true)
+
+            Divider()
+
             HStack {
                 Text("Edge Side")
                     .font(.system(size: 12))
@@ -1747,11 +1932,19 @@ struct TuckSettingsView: View {
                 .frame(width: 132)
             }
 
-            Toggle("Take over macOS ⇧⌘4 Capture", isOn: Binding(
-                get: { prefs.takeOverShiftCmd4 },
-                set: { edge.applyShiftCmd4Takeover($0, updateSystemPlist: true) }
+            Toggle("Launch at Login", isOn: Binding(
+                get: { loginMgr.isEnabled },
+                set: { loginMgr.setEnabled($0) }
             ))
             .font(.system(size: 12))
+
+            if !AppDistribution.isAppStore {
+                Toggle("Take over macOS ⇧⌘4 Capture", isOn: Binding(
+                    get: { prefs.takeOverShiftCmd4 },
+                    set: { edge.applyShiftCmd4Takeover($0, updateSystemPlist: true) }
+                ))
+                .font(.system(size: 12))
+            }
 
             Toggle("Auto-Peek confirmation on ⌘C", isOn: $prefs.autoPeekOnCopy)
                 .font(.system(size: 12))
@@ -1770,7 +1963,7 @@ struct TuckSettingsView: View {
             Toggle("Drag-Wiggle (Drop Pill + Edge)", isOn: $prefs.dragWiggleEnabled)
                 .font(.system(size: 12))
                 .disabled(!prefs.wiggleEnabled)
-            Toggle("Selection-Wiggle (Action Pill)", isOn: $prefs.selectionWiggleEnabled)
+            Toggle(AppDistribution.isAppStore ? "Quick-Summon Wiggle" : "Selection-Wiggle (Action Pill)", isOn: $prefs.selectionWiggleEnabled)
                 .font(.system(size: 12))
                 .disabled(!prefs.wiggleEnabled)
 
@@ -1791,11 +1984,13 @@ struct TuckSettingsView: View {
                 .foregroundStyle(.secondary)
 
             HStack(spacing: 8) {
-                Button(PasteController.hasAccessibilityPermission ? "Accessibility ✓" : "Grant Accessibility") {
-                    PasteController.requestAccessibilityPrompt()
+                if !AppDistribution.isAppStore {
+                    Button(PasteController.hasAccessibilityPermission ? "Accessibility ✓" : "Grant Accessibility") {
+                        PasteController.requestAccessibilityPrompt()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
 
                 Spacer()
 
@@ -1807,7 +2002,7 @@ struct TuckSettingsView: View {
             }
         }
         .padding(14)
-        .frame(width: 308)
+        .frame(width: 324)
     }
 }
 
