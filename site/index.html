@@ -1,0 +1,779 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tuck Me — Spatial Liquid Glass Clipboard Desk &amp; Capture Studio for macOS</title>
+  <meta name="description" content="A clipboard you actually remember to use. Detached macOS 27 Liquid Glass tiles, Auto-Blend wallpaper tinting, unified ⇧⌘4 capture &amp; 2D scrolling stitch, on-device Apple Vision OCR, and a 60-second Secret Shield — in 18 MB of RAM." />
+  <link rel="icon" type="image/png" href="/assets/icon.png" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://tuckme.joewilson.ai/" />
+  <meta property="og:title" content="Tuck Me — A clipboard you actually remember to use." />
+  <meta property="og:description" content="Open-source macOS 26/27 Spatial Liquid Glass clipboard desk, 2D scrolling capture, Vision OCR, and FilePane-style wiggle ledge. 18.1 MB RAM · 0 telemetry · MIT." />
+  <meta property="og:image" content="https://tuckme.joewilson.ai/assets/og-image.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Tuck Me — Spatial Liquid Glass Desk for macOS" />
+  <meta name="twitter:description" content="Detached Liquid Glass clip cards, Auto-Blend wallpaper tinting, ⇧⌘4 unified capture &amp; 2D scrolling stitch, local Vision OCR, and 60s Secret Shield." />
+  <meta name="twitter:image" content="https://tuckme.joewilson.ai/assets/og-image.jpg" />
+  <style>
+    :root {
+      --bg-0: #040813;
+      --bg-1: #091326;
+      --tint-rgb: 56, 189, 248;
+      --tint-2-rgb: 139, 92, 246;
+      --tint-hex: #38BDF8;
+      --ink: #F8FAFC;
+      --ink-muted: rgba(241, 245, 249, 0.72);
+      --ink-soft: rgba(226, 232, 240, 0.54);
+      --glass-fill: rgba(255, 255, 255, 0.055);
+      --glass-fill-hover: rgba(255, 255, 255, 0.09);
+      --glass-rim: rgba(255, 255, 255, 0.22);
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --radius-lg: 26px;
+      --radius-md: 18px;
+      --max-w: 1180px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--bg-0);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    body {
+      min-height: 100vh;
+      overflow-x: hidden;
+      background:
+        radial-gradient(62% 50% at 78% 18%, rgba(var(--tint-rgb), 0.24) 0%, transparent 72%),
+        radial-gradient(50% 42% at 18% 36%, rgba(var(--tint-2-rgb), 0.16) 0%, transparent 70%),
+        radial-gradient(48% 40% at 72% 76%, rgba(var(--tint-rgb), 0.12) 0%, transparent 72%),
+        linear-gradient(180deg, var(--bg-0) 0%, var(--bg-1) 52%, #03060E 100%);
+      transition: background 450ms var(--ease-out);
+    }
+
+    a { color: inherit; text-decoration: none; }
+
+    .wrap {
+      width: 100%;
+      max-width: var(--max-w);
+      margin: 0 auto;
+      padding: 0 28px;
+    }
+
+    /* Floating macOS 27 Liquid Glass Nav Capsule */
+    header {
+      position: sticky;
+      top: 18px;
+      z-index: 50;
+      padding: 0 20px;
+      margin-top: 18px;
+    }
+
+    .nav-pill {
+      max-width: var(--max-w);
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 10px 12px 10px 16px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, rgba(var(--tint-rgb), 0.11), rgba(255, 255, 255, 0.04));
+      backdrop-filter: blur(26px) saturate(185%);
+      -webkit-backdrop-filter: blur(26px) saturate(185%);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.28),
+        0 16px 40px rgba(0, 0, 0, 0.35);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      font-weight: 650;
+      font-size: 16px;
+      letter-spacing: -0.02em;
+    }
+
+    .brand img {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      box-shadow: 0 4px 12px rgba(var(--tint-rgb), 0.35);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--ink-muted);
+    }
+
+    .nav-links a:hover { color: var(--ink); }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      border-radius: 999px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: transform 140ms var(--ease-out), background 200ms var(--ease-out), border-color 200ms var(--ease-out), box-shadow 200ms var(--ease-out);
+      white-space: nowrap;
+    }
+
+    .btn:active { transform: scale(0.97); }
+
+    .btn-primary {
+      background: linear-gradient(180deg, rgba(var(--tint-rgb), 0.96), rgba(var(--tint-rgb), 0.78));
+      color: #04101E;
+      padding: 13px 24px;
+      font-size: 15px;
+      border-color: rgba(255, 255, 255, 0.38);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.55),
+        0 10px 30px rgba(var(--tint-rgb), 0.34);
+    }
+
+    .btn-primary:hover {
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.7),
+        0 14px 36px rgba(var(--tint-rgb), 0.48);
+    }
+
+    .btn-glass {
+      background: var(--glass-fill);
+      color: var(--ink);
+      padding: 13px 22px;
+      font-size: 15px;
+      border-color: var(--glass-rim);
+      backdrop-filter: blur(20px) saturate(160%);
+      -webkit-backdrop-filter: blur(20px) saturate(160%);
+    }
+
+    .btn-glass:hover {
+      background: var(--glass-fill-hover);
+      border-color: rgba(var(--tint-rgb), 0.52);
+    }
+
+    .btn-sm {
+      padding: 8px 16px;
+      font-size: 13.5px;
+    }
+
+    /* Hero */
+    .hero {
+      padding: 72px 0 88px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
+      gap: 56px;
+      align-items: center;
+    }
+
+    .kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--tint-hex);
+      background: rgba(var(--tint-rgb), 0.12);
+      border: 1px solid rgba(var(--tint-rgb), 0.34);
+      margin-bottom: 24px;
+    }
+
+    .kicker-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--tint-hex);
+      box-shadow: 0 0 10px var(--tint-hex);
+    }
+
+    h1 {
+      font-size: clamp(2.85rem, 5.2vw, 4.35rem);
+      line-height: 1.03;
+      letter-spacing: -0.036em;
+      font-weight: 700;
+      margin-bottom: 22px;
+    }
+
+    .hero-sub {
+      font-size: 19px;
+      line-height: 1.56;
+      color: var(--ink-muted);
+      max-width: 540px;
+      margin-bottom: 32px;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .meta-note {
+      font-size: 13px;
+      color: var(--ink-soft);
+      margin-bottom: 30px;
+    }
+
+    /* Interactive Auto-Blend Wallpaper Tint Demo Strip */
+    .tint-bar {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 14px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+    }
+
+    .tint-label {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      padding-left: 4px;
+    }
+
+    .swatches {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .swatch {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.28);
+      cursor: pointer;
+      transition: transform 160ms var(--ease-out), border-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
+      background: var(--sw);
+    }
+
+    .swatch:hover { transform: scale(1.14); }
+    .swatch.active {
+      border-color: #ffffff;
+      transform: scale(1.16);
+      box-shadow: 0 0 14px var(--sw);
+    }
+
+    /* Hero Floating Spatial Deck Showcase */
+    .hero-visual {
+      position: relative;
+      display: flex;
+      justify-content: center;
+      perspective: 1100px;
+    }
+
+    .hero-halo {
+      position: absolute;
+      inset: 8% 10%;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(var(--tint-rgb), 0.34), transparent 70%);
+      filter: blur(52px);
+      pointer-events: none;
+      transition: background 400ms var(--ease-out);
+    }
+
+    .deck-frame {
+      position: relative;
+      width: min(100%, 406px);
+      border-radius: 30px;
+      overflow: hidden;
+      border: 1px solid rgba(var(--tint-rgb), 0.34);
+      box-shadow:
+        0 34px 90px rgba(0, 0, 0, 0.58),
+        0 0 0 1px rgba(255, 255, 255, 0.12) inset;
+      transition: transform 280ms var(--ease-out), border-color 350ms var(--ease-out);
+      will-change: transform;
+    }
+
+    .deck-frame img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    /* Verified Telemetry Strip */
+    .telemetry {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 104px;
+    }
+
+    .stat-pill {
+      padding: 20px 18px;
+      border-radius: var(--radius-md);
+      background: linear-gradient(155deg, rgba(var(--tint-rgb), 0.08), rgba(255, 255, 255, 0.03));
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+    }
+
+    .stat-val {
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+      margin-bottom: 4px;
+    }
+
+    .stat-key {
+      font-size: 13px;
+      color: var(--ink-soft);
+    }
+
+    /* Feature Chapters */
+    .chapter {
+      margin-bottom: 112px;
+    }
+
+    .chapter-head {
+      max-width: 660px;
+      margin-bottom: 34px;
+    }
+
+    h2 {
+      font-size: clamp(2rem, 3.6vw, 2.9rem);
+      line-height: 1.08;
+      letter-spacing: -0.03em;
+      font-weight: 700;
+      margin-bottom: 14px;
+    }
+
+    .chapter-head p {
+      font-size: 17.5px;
+      line-height: 1.6;
+      color: var(--ink-muted);
+    }
+
+    .showcase-card {
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      background: rgba(255, 255, 255, 0.03);
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.45);
+    }
+
+    .showcase-card img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .pillars {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+      margin-top: 22px;
+    }
+
+    .pillar {
+      padding: 22px 24px;
+      border-radius: var(--radius-md);
+      background: var(--glass-fill);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+    }
+
+    .pillar h3 {
+      font-size: 16.5px;
+      font-weight: 650;
+      letter-spacing: -0.015em;
+      margin-bottom: 8px;
+    }
+
+    .pillar p {
+      font-size: 14.5px;
+      line-height: 1.56;
+      color: var(--ink-muted);
+    }
+
+    kbd {
+      display: inline-block;
+      padding: 2px 7px;
+      font-size: 12.5px;
+      font-family: ui-rounded, -apple-system, sans-serif;
+      font-weight: 600;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.10);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: var(--ink);
+    }
+
+    /* Comparison Table */
+    .table-shell {
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      background: linear-gradient(160deg, rgba(var(--tint-rgb), 0.07), rgba(255, 255, 255, 0.03));
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 14.5px;
+    }
+
+    th, td {
+      padding: 16px 22px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    th {
+      font-weight: 650;
+      color: var(--ink);
+      background: rgba(255, 255, 255, 0.04);
+    }
+
+    tr:last-child td { border-bottom: none; }
+    td:not(:first-child), th:not(:first-child) { text-align: center; }
+    .yes { color: #34D399; font-weight: 700; }
+    .sub-yes { color: var(--tint-hex); font-weight: 600; font-size: 13.5px; }
+    .no { color: var(--ink-soft); }
+
+    /* Build from source strip */
+    .code-shell {
+      margin-top: 28px;
+      padding: 22px 24px;
+      border-radius: var(--radius-md);
+      background: rgba(5, 8, 18, 0.78);
+      border: 1px solid rgba(var(--tint-rgb), 0.28);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      flex-wrap: wrap;
+    }
+
+    .code-shell pre {
+      font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      font-size: 13.5px;
+      line-height: 1.65;
+      color: #E2E8F0;
+      overflow-x: auto;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid rgba(255, 255, 255, 0.09);
+      padding: 40px 0 64px;
+      margin-top: 64px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      color: var(--ink-soft);
+      font-size: 14px;
+    }
+
+    .footer-links {
+      display: flex;
+      gap: 22px;
+      flex-wrap: wrap;
+    }
+
+    .footer-links a:hover { color: var(--ink); }
+
+    @media (max-width: 960px) {
+      .hero { grid-template-columns: 1fr; padding-top: 48px; gap: 44px; }
+      .telemetry { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .pillars { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; animation: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <nav class="nav-pill" aria-label="Primary">
+      <a class="brand" href="#">
+        <img src="/assets/icon.png" alt="Tuck Me icon" />
+        <span>Tuck Me</span>
+      </a>
+      <div class="nav-links">
+        <a href="#peek">Peek &amp; Wiggle</a>
+        <a href="#capture">Capture &amp; OCR</a>
+        <a href="#glass">Glass Studio</a>
+        <a href="#editions">Direct vs. App Store</a>
+        <a href="https://github.com/joewilsonai/tuck-me" target="_blank" rel="noopener">GitHub</a>
+      </div>
+      <a class="btn btn-primary btn-sm" href="https://github.com/joewilsonai/tuck-me/releases/latest/download/Tuck-Me-2.1.0-macOS.dmg">
+        Download DMG
+      </a>
+    </nav>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <div>
+        <div class="kicker">
+          <span class="kicker-dot"></span>
+          <span>macOS 26 / 27 Liquid Glass · MIT Open Source</span>
+        </div>
+        <h1>A clipboard you actually remember to use.</h1>
+        <p class="hero-sub">
+          Tuck Me lives as a whisper-thin optical light sliver along your screen edge. Bump the edge, drag a file onto it, wiggle your mouse, or hit <kbd>⌥V</kbd> — and your clips fan out as independent floating Liquid Glass tiles.
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="https://github.com/joewilsonai/tuck-me/releases/latest/download/Tuck-Me-2.1.0-macOS.dmg">
+            Download for macOS (2.5 MB)
+          </a>
+          <a class="btn btn-glass" href="https://github.com/joewilsonai/tuck-me" target="_blank" rel="noopener">
+            View Source on GitHub
+          </a>
+        </div>
+        <p class="meta-note">
+          Requires macOS 26.0+ · Apple Silicon &amp; Universal · Pure Swift · Zero telemetry · Mac App Store edition coming soon
+        </p>
+
+        <div class="tint-bar" role="group" aria-label="Try Auto-Blend Glass Tint">
+          <span class="tint-label">Try Auto-Blend Tint:</span>
+          <div class="swatches">
+            <button class="swatch active" style="--sw:#38BDF8" data-rgb="56, 189, 248" data-rgb2="139, 92, 246" data-hex="#38BDF8" aria-label="Aurora Sapphire"></button>
+            <button class="swatch" style="--sw:#A855F7" data-rgb="168, 85, 247" data-rgb2="56, 189, 248" data-hex="#A855F7" aria-label="Amethyst"></button>
+            <button class="swatch" style="--sw:#34D399" data-rgb="52, 211, 153" data-rgb2="56, 189, 248" data-hex="#34D399" aria-label="Emerald"></button>
+            <button class="swatch" style="--sw:#F472B6" data-rgb="244, 114, 182" data-rgb2="168, 85, 247" data-hex="#F472B6" aria-label="Rose"></button>
+            <button class="swatch" style="--sw:#F59E0B" data-rgb="245, 158, 11" data-rgb2="244, 114, 182" data-hex="#F59E0B" aria-label="Amber"></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="hero-visual">
+        <div class="hero-halo"></div>
+        <div class="deck-frame" id="heroDeck">
+          <img src="/assets/deck-airy.png" alt="Tuck Me Spatial Liquid Glass Deck showing pinned note, 60s Secret Shield, Vision OCR screenshot plate, color jewel, code slab, and Deal &amp; Merge Queue" />
+        </div>
+      </div>
+    </section>
+
+    <section class="telemetry" aria-label="Verified Benchmarks">
+      <div class="stat-pill">
+        <div class="stat-val">18.1 MB</div>
+        <div class="stat-key">Physical memory footprint</div>
+      </div>
+      <div class="stat-pill">
+        <div class="stat-val">0 bytes</div>
+        <div class="stat-key">Memory leaks (verified)</div>
+      </div>
+      <div class="stat-pill">
+        <div class="stat-val">120 Hz</div>
+        <div class="stat-key">ProMotion native scroll</div>
+      </div>
+      <div class="stat-pill">
+        <div class="stat-val">0.21s</div>
+        <div class="stat-key">1,000-clip OCR search</div>
+      </div>
+      <div class="stat-pill">
+        <div class="stat-val">0 calls</div>
+        <div class="stat-key">Network &amp; telemetry</div>
+      </div>
+    </section>
+
+    <section class="chapter" id="peek">
+      <div class="chapter-head">
+        <h2>Copy once to peek.<br/>Wiggle to grab.</h2>
+        <p>
+          Stop hunting menu bars or pasting scratch notes into a blank window. Tuck Me surfaces right where your eyes and cursor already are, then gets completely out of your way.
+        </p>
+      </div>
+      <div class="showcase-card">
+        <img src="/assets/wiggle-peek.jpg" alt="Stage-1 Smart Confirmation Peek card and FilePane-style Wiggle Cursor Action Pill" loading="lazy" />
+      </div>
+      <div class="pillars">
+        <div class="pillar">
+          <h3>2.8-second Smart Peek</h3>
+          <p>Copy once with <kbd>⌘C</kbd> and a floating confirmation card slides out with one-tap Pin, Edit, Markup, Paste OCR, Clean URL, or Queue.</p>
+        </div>
+        <div class="pillar">
+          <h3>FilePane-style Wiggle</h3>
+          <p>Shake your mouse while dragging a file or over selected text to bloom an instant Liquid Glass drop target or action pill beside your cursor.</p>
+        </div>
+        <div class="pillar">
+          <h3>Deal &amp; Merge + Drag Out</h3>
+          <p>Copy 2+ items rapidly to queue them—deal <kbd>1→2→3</kbd> in order, merge into one block, or drag any image/file straight into Chrome, Finder, or Slack.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="capture">
+      <div class="chapter-head">
+        <h2>One shortcut. Snap, Scroll,<br/>OCR, or Markup.</h2>
+        <p>
+          Replace four overlapping capture utilities with one native <kbd>⇧⌘4</kbd> optical viewfinder powered by ScreenCaptureKit, Apple Vision, and CoreImage.
+        </p>
+      </div>
+      <div class="pillars" style="margin-top:0;">
+        <div class="pillar">
+          <h3>Click-Through 2D Scroll Stitch</h3>
+          <p>Draw your region, tap <strong>Scroll</strong>, and glide naturally with your trackpad—2D grayscale correlation strips sticky headers/footers and previews the stitch live.</p>
+        </div>
+        <div class="pillar">
+          <h3>On-Device Apple Vision OCR</h3>
+          <p>Every captured screenshot is indexed locally. Search for words <em>inside</em> screenshots or extract clean text from any screen region in one drag.</p>
+        </div>
+        <div class="pillar">
+          <h3>Markup &amp; 60s Secret Shield</h3>
+          <p>Annotate with arrows, boxes, crop, and irreversible <kbd>CIPixellate</kbd> redaction. API keys, JWTs, and payment cards mask automatically and shred after 60 seconds.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="glass">
+      <div class="chapter-head">
+        <h2>Auto-blends with your wallpaper.</h2>
+        <p>
+          Pick Ultra-Airy clear lensing, Smoked Obsidian prismatic rims, or System Glass—and let Auto-Blend sample your active desktop wallpaper’s dominant hue automatically as you move across Spaces.
+        </p>
+      </div>
+      <div class="showcase-card">
+        <img src="/assets/glass-studio.jpg" alt="Tuck Me Glass Appearance Studio showing Ultra-Airy, Obsidian, System glass modes and Auto-Blend wallpaper tinting" loading="lazy" />
+      </div>
+    </section>
+
+    <section class="chapter" id="editions">
+      <div class="chapter-head">
+        <h2>Direct vs. Mac App Store.</h2>
+        <p>
+          Built from one MIT-licensed Swift codebase in two clean flavors—unconstrained Direct download for full OS power, and an audited App Sandbox build for the Mac App Store.
+        </p>
+      </div>
+      <div class="table-shell">
+        <table>
+          <thead>
+            <tr>
+              <th>Capability</th>
+              <th>Direct DMG (Website &amp; GitHub)</th>
+              <th>Mac App Store (App Sandbox)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Spatial Liquid Glass Deck &amp; Auto-Blend Wallpaper Tint</td>
+              <td class="yes">✓</td>
+              <td class="yes">✓</td>
+            </tr>
+            <tr>
+              <td>Unified Viewfinder (Snap, Scroll, OCR, Markup)</td>
+              <td class="sub-yes">✓ Optional ⇧⌘4 takeover</td>
+              <td class="sub-yes">✓ ⇧⌥4 shortcut</td>
+            </tr>
+            <tr>
+              <td>Live 2D Scrolling Capture (Manual Trackpad/Wheel)</td>
+              <td class="yes">✓</td>
+              <td class="yes">✓</td>
+            </tr>
+            <tr>
+              <td>Hands-Free Auto-Scroll &amp; 1-Click Auto-Paste</td>
+              <td class="yes">✓</td>
+              <td class="no">Copy on click (⌘V)</td>
+            </tr>
+            <tr>
+              <td>Native Drag-Out to Any App &amp; Drag-Wiggle Pill</td>
+              <td class="yes">✓</td>
+              <td class="yes">✓</td>
+            </tr>
+            <tr>
+              <td>Selection-Wiggle Cursor Actions</td>
+              <td class="yes">✓</td>
+              <td class="sub-yes">Quick-Summon Pill</td>
+            </tr>
+            <tr>
+              <td>Local Apple Vision OCR, 60s Secret Shield &amp; Launch at Login</td>
+              <td class="yes">✓</td>
+              <td class="yes">✓</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="code-shell">
+        <pre id="buildCmd">git clone https://github.com/joewilsonai/tuck-me.git && cd tuck-me
+swift test && ./scripts/install-app.sh --flavor direct</pre>
+        <button class="btn btn-glass btn-sm" id="copyBuildBtn" type="button">Copy build command</button>
+      </div>
+    </section>
+
+    <footer>
+      <div>Built in pure Swift by <a href="https://joewilson.ai" style="color:var(--ink);font-weight:600;">Joe Wilson</a> · MIT License</div>
+      <div class="footer-links">
+        <a href="https://github.com/joewilsonai/tuck-me" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/joewilsonai/tuck-me/releases/latest" target="_blank" rel="noopener">Releases (v2.1.0)</a>
+        <a href="https://github.com/joewilsonai/tuck-me/blob/main/SECURITY.md" target="_blank" rel="noopener">Security &amp; Privacy</a>
+        <a href="https://github.com/joewilsonai/tuck-me/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
+      </div>
+    </footer>
+  </main>
+
+  <script>
+    // Interactive Auto-Blend Tint Switcher
+    const root = document.documentElement;
+    document.querySelectorAll('.swatch').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.swatch').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        root.style.setProperty('--tint-rgb', btn.dataset.rgb);
+        root.style.setProperty('--tint-2-rgb', btn.dataset.rgb2);
+        root.style.setProperty('--tint-hex', btn.dataset.hex);
+      });
+    });
+
+    // Subtle gated spatial tilt on fine pointer devices only (respects prefers-reduced-motion)
+    const deck = document.getElementById('heroDeck');
+    const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (deck && finePointer && !reduceMotion) {
+      deck.addEventListener('pointermove', (e) => {
+        const r = deck.getBoundingClientRect();
+        const nx = (e.clientX - r.left) / r.width - 0.5;
+        const ny = (e.clientY - r.top) / r.height - 0.5;
+        deck.style.transform = `rotateY(${(nx * 6).toFixed(2)}deg) rotateX(${(-ny * 5).toFixed(2)}deg) translateY(-4px)`;
+      });
+      deck.addEventListener('pointerleave', () => {
+        deck.style.transform = 'none';
+      });
+    }
+
+    // Copy build command
+    const copyBtn = document.getElementById('copyBuildBtn');
+    const buildCmd = document.getElementById('buildCmd');
+    if (copyBtn && buildCmd) {
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(buildCmd.textContent.trim());
+          copyBtn.textContent = 'Copied!';
+          setTimeout(() => { copyBtn.textContent = 'Copy build command'; }, 1800);
+        } catch {}
+      });
+    }
+  </script>
+</body>
+</html>

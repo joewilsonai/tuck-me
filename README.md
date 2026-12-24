@@ -12,7 +12,7 @@
 [![Footprint](https://img.shields.io/badge/RAM-18.1%20MB%20%C2%B7%200%20Leaks-34D399?style=flat-square)](#performance--privacy)
 [![License: MIT](https://img.shields.io/badge/License-MIT-A855F7?style=flat-square)](LICENSE)
 
-[**Download DMG (Direct)**](https://github.com/joewilsonai/tuck-me/releases/latest) · [**Direct vs. App Store**](#direct-vs-mac-app-store-flavors) · [**Build from Source**](#building-from-source) · [**Security**](SECURITY.md)
+[**Website (tuckme.joewilson.ai)**](https://tuckme.joewilson.ai) · [**Download DMG (Direct)**](https://github.com/joewilsonai/tuck-me/releases/latest) · [**Direct vs. App Store**](#direct-vs-mac-app-store-flavors) · [**Build from Source**](#building-from-source) · [**Security**](SECURITY.md)
 
 </div>
 
