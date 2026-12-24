@@ -10,7 +10,7 @@ FLAVOR="direct"
 OUT_APP="${TUCKME_OUT_APP:-$HOME/Applications/Tuck Me.app}"
 QA_FLAG=""
 VERSION="2.1.0"
-BUILD_NUM="21"
+BUILD_NUM="22"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
