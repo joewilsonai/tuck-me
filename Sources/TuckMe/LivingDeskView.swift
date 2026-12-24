@@ -372,7 +372,7 @@ private struct SpatialDeckView: View {
                 .transition(.scale(scale: 0.94).combined(with: .opacity))
             }
 
-            // 3. Detached Floating Liquid Glass Clip Artifacts (Real Desktop Refracting Between Every Tile!)
+            // 3. Detached Floating Liquid Glass Clip Artifacts (100% Silky Scroll — Zero Bleed-Through Gaps!)
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     let pinned = store.pinnedItems
@@ -411,8 +411,14 @@ private struct SpatialDeckView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.top, 2)
-                .padding(.bottom, 14)
+                .padding(.bottom, 16)
             }
+            // Optically invisible 0.01 hit-catcher keeps 100% of scroll wheel events inside Tuck Me across the 10pt card gaps!
+            .background(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(Color.black.opacity(0.01))
+            )
+            .contentShape(Rectangle())
 
             // 4. Floating Deal & Merge Queue Capsule (Materializes Only When Queued!)
             if !store.queueIDs.isEmpty {
@@ -672,53 +678,129 @@ private struct SpatialArtifactCard: View {
             if isEditing {
                 inlineEditorBody
             } else {
-                switch item.kind {
-                case .image:
-                    fullBleedImagePlate
-                case .color:
-                    colorJewelTile
-                case .code:
-                    codeObsidianSlab
-                default:
-                    editorialArtifactTile
-                }
-            }
+                // Fixed-height Header Row (zero layout shift on hover! Right side cross-fades between timestamp and action orbs!)
+                fixedCardHeaderRow
 
-            // Smoothly expanding floating action row on hover
-            if isHovered && !isEditing {
-                hoverActionStrip
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
-                    .padding(.top, item.kind == .image ? 8 : 2)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                // Native AppKit NSDraggingSource + First-Mouse Click Surface (Zero-Focus-Steal Drag Out & Click Paste!)
+                NativeClipDragHost(
+                    item: item,
+                    onTap: {
+                        TuckHaptics.tap(.generic)
+                        pastePulse = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
+                            pastePulse = false
+                            PasteController.shared.pasteItem(item)
+                        }
+                    },
+                    onEdit: {
+                        draftText = item.text ?? ""
+                        store.editingID = item.id
+                        edge.enableKeyFocusForTyping()
+                    }
+                ) {
+                    switch item.kind {
+                    case .image:
+                        fullBleedImagePlate
+                    case .color:
+                        colorJewelTile
+                    case .code:
+                        codeObsidianSlab
+                    default:
+                        editorialArtifactTile
+                    }
+                }
+
+                // Dedicated interactive footer bar for image OCR/Markup & color/link quick pills (zero overlap with drag host!)
+                cardDedicatedActionBar
             }
         }
         .glassEffect(cardGlassStyle, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(cardOpticalRim)
         .shadow(color: .black.opacity(isHovered ? 0.24 : 0.14), radius: isHovered ? 18 : 10, y: isHovered ? 8 : 4)
-        .scaleEffect(pastePulse ? 0.965 : (isHovered && !reduceMotion ? 1.012 : 1.0))
-        .animation(.spring(response: 0.26, dampingFraction: 0.82), value: isHovered)
-        .animation(.easeOut(duration: 0.12), value: pastePulse)
+        .scaleEffect(pastePulse ? 0.97 : 1.0)
+        .animation(.easeOut(duration: 0.11), value: pastePulse)
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .onHover { hovering in
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+            withAnimation(.easeOut(duration: 0.12)) {
                 isHovered = hovering
             }
         }
-        .onTapGesture {
-            guard !isEditing else { return }
-            TuckHaptics.tap(.generic)
-            pastePulse = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) {
-                pastePulse = false
-                PasteController.shared.pasteItem(item)
+    }
+
+    // Fixed 24pt header row: ZERO height change on hover, zero button overlap with NativeClipDragHost!
+    private var fixedCardHeaderRow: some View {
+        HStack(spacing: 6) {
+            if let icon = store.iconForBundle(item.sourceBundleID) {
+                Image(nsImage: icon)
+                    .resizable()
+                    .frame(width: 14, height: 14)
+            } else {
+                Image(systemName: item.kind.symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+            }
+
+            Text(item.isSecret ? "Secret Shield" : (item.kind == .note ? "Note" : (item.sourceAppName ?? item.kind.label)))
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(item.kind == .code ? Color.white.opacity(0.68) : Color.secondary)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            if isHovered {
+                inlineHeaderActions
+                    .transition(.opacity)
+            } else {
+                metaRightBadges
+                    .transition(.opacity)
             }
         }
-        .onDrag {
-            dragProvider(for: item)
-        }
-        .contextMenu {
-            cardContextMenu
+        .frame(height: 24)
+        .padding(.horizontal, 12)
+        .padding(.top, 9)
+        .padding(.bottom, item.kind == .image ? 4 : 2)
+    }
+
+    private var inlineHeaderActions: some View {
+        HStack(spacing: 3) {
+            if !item.isSecret {
+                MiniOrbButton(symbol: item.isPinned ? "pin.fill" : "pin", active: item.isPinned, help: item.isPinned ? "Unpin" : "Pin") {
+                    TuckHaptics.tap(.alignment)
+                    store.togglePin(id: item.id)
+                }
+                MiniOrbButton(symbol: queuePosition != nil ? "rectangle.stack.fill" : "rectangle.stack.badge.plus", active: queuePosition != nil, help: "Deal/Merge Queue") {
+                    TuckHaptics.tap(.alignment)
+                    store.toggleQueue(id: item.id)
+                }
+            }
+            if item.kind == .link, let raw = item.text {
+                MiniOrbButton(symbol: "arrow.up.right.square", help: "Open Link") {
+                    if let u = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)) { NSWorkspace.shared.open(u) }
+                }
+            } else if item.kind == .file, let first = item.fileURLs.first {
+                MiniOrbButton(symbol: "folder", help: "Reveal in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([first])
+                }
+            } else if item.kind == .code, let raw = item.text, let pretty = SmartTransforms.prettyJSON(raw) {
+                MiniOrbButton(symbol: "curlybraces", help: "Paste Pretty JSON") {
+                    PasteController.shared.pasteString(pretty, label: "Pretty JSON")
+                }
+            } else if !item.isSecret && item.kind != .image && item.kind != .color {
+                MiniOrbButton(symbol: "pencil", help: "Edit Inline") {
+                    draftText = item.text ?? ""
+                    store.editingID = item.id
+                    edge.enableKeyFocusForTyping()
+                }
+                MiniOrbButton(symbol: "textformat", help: "Paste Plain Text") {
+                    PasteController.shared.pasteItem(item, plainTextOnly: true)
+                }
+            }
+            MiniOrbButton(symbol: "trash", destructive: true, help: "Delete") {
+                TuckHaptics.tap(.alignment)
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                    store.delete(id: item.id)
+                }
+            }
         }
     }
 
@@ -767,9 +849,9 @@ private struct SpatialArtifactCard: View {
         return Color.white.opacity(prefs.glassTheme == .airy ? (isHovered ? 0.78 : 0.56) : (isHovered ? 0.50 : 0.30))
     }
 
-    // 1. Full-Bleed Photographic Plate (Always 100% Edge-to-Edge, Top-Anchored for Tall Scrolling Captures!)
+    // 1. Full-Bleed Photographic Plate (Always 100% Edge-to-Edge, Top-Anchored, Cleanly Draggable Out!)
     private var fullBleedImagePlate: some View {
-        ZStack(alignment: .bottomLeading) {
+        ZStack(alignment: .topTrailing) {
             if let url = item.imageURL, let img = NSImage(contentsOf: url) {
                 let isTallScroll = img.size.height > img.size.width * 1.65
                 GeometryReader { geo in
@@ -780,37 +862,29 @@ private struct SpatialArtifactCard: View {
                         .clipped()
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 156)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    LinearGradient(
-                        colors: [.clear, .clear, Color.black.opacity(0.36)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                )
-                .padding(4)
+                .frame(height: 146)
+                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .padding(.top, 5)
+                .padding(.horizontal, 5)
 
-                if isTallScroll {
-                    VStack {
-                        HStack {
-                            Spacer()
-                            Label("Scroll · \(Int(img.size.height))px", systemImage: "arrow.up.and.down")
-                                .font(.system(size: 9.5, weight: .bold))
-                                .monospacedDigit()
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3.5)
-                                .glassEffect(.regular.tint(Color.black.opacity(0.56)), in: Capsule())
-                        }
-                        Spacer()
-                    }
-                    .padding(10)
+                if isTallScroll && !isHovered {
+                    Label("Scroll · \(Int(img.size.height))px", systemImage: "arrow.up.and.down")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .glassEffect(.regular.tint(Color.black.opacity(0.56)), in: Capsule())
+                        .padding(11)
                 }
             }
+        }
+    }
 
-            // Floating High-Contrast Camera-Grade Glass Badges
+    // Dedicated zero-overlap footer strip for image/color/link quick buttons (sits cleanly outside NativeClipDragHost!)
+    @ViewBuilder
+    private var cardDedicatedActionBar: some View {
+        if item.kind == .image {
             HStack(spacing: 6) {
                 if let q = queuePosition {
                     queuePill(q)
@@ -821,12 +895,16 @@ private struct SpatialArtifactCard: View {
                     } label: {
                         Label("OCR · \(item.ocrWordCount)w", systemImage: "text.viewfinder")
                             .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(.white)
                             .padding(.horizontal, 8.5)
-                            .padding(.vertical, 4.5)
+                            .padding(.vertical, 4)
                     }
                     .buttonStyle(TuckPressButtonStyle())
-                    .glassEffect(.regular.tint(Color.black.opacity(0.52)).interactive(), in: Capsule())
+                    .glassEffect(prefs.glassTheme.chromeGlass, in: Capsule())
+                } else {
+                    Text(item.title)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 Spacer()
                 Button {
@@ -834,14 +912,54 @@ private struct SpatialArtifactCard: View {
                 } label: {
                     Label("Markup", systemImage: "pencil.tip.crop.circle")
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.white)
                         .padding(.horizontal, 8.5)
-                        .padding(.vertical, 4.5)
+                        .padding(.vertical, 4)
                 }
                 .buttonStyle(TuckPressButtonStyle())
-                .glassEffect(.regular.tint(Color.black.opacity(0.52)).interactive(), in: Capsule())
+                .glassEffect(prefs.glassTheme.chromeGlass, in: Capsule())
             }
-            .padding(10)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+        } else if item.kind == .link, let raw = item.text, let clean = SmartTransforms.cleanURL(raw) {
+            HStack(spacing: 6) {
+                Button {
+                    TuckHaptics.tap(.alignment)
+                    PasteController.shared.pasteString(clean, label: "Clean URL")
+                } label: {
+                    Label("Strip Trackers", systemImage: "sparkles")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .padding(.horizontal, 8.5)
+                        .padding(.vertical, 4)
+                        .foregroundStyle(Color.green)
+                }
+                .buttonStyle(TuckPressButtonStyle())
+                .glassEffect(.regular.tint(Color.green.opacity(0.18)).interactive(), in: Capsule())
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 9)
+        } else if item.kind == .color, let hex = item.colorHex {
+            HStack(spacing: 6) {
+                if let rgb = SmartTransforms.rgbString(from: hex) {
+                    Button(rgb) { PasteController.shared.pasteString(rgb, label: rgb) }
+                        .buttonStyle(TuckPressButtonStyle())
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .glassEffect(prefs.glassTheme.chromeGlass, in: Capsule())
+                }
+                if let hsl = SmartTransforms.hslString(from: hex) {
+                    Button("HSL") { PasteController.shared.pasteString(hsl, label: hsl) }
+                        .buttonStyle(TuckPressButtonStyle())
+                        .font(.system(size: 10, weight: .bold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .glassEffect(prefs.glassTheme.chromeGlass, in: Capsule())
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 9)
         }
     }
 
@@ -851,7 +969,7 @@ private struct SpatialArtifactCard: View {
         return HStack(spacing: 12) {
             Circle()
                 .fill(Color(hex: hex))
-                .frame(width: 44, height: 44)
+                .frame(width: 40, height: 40)
                 .overlay(Circle().stroke(Color.white.opacity(0.65), lineWidth: 1.5))
                 .shadow(color: Color(hex: hex).opacity(0.55), radius: 10)
 
@@ -860,65 +978,46 @@ private struct SpatialArtifactCard: View {
                     .font(.system(size: 18, weight: .bold, design: .rounded))
                     .tracking(-0.4)
                     .foregroundStyle(.primary)
-                if let rgb = SmartTransforms.rgbString(from: hex) {
-                    Text(rgb)
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
+                Text("Click to paste · Drag out anywhere")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
             }
 
             Spacer()
-
-            VStack(alignment: .trailing, spacing: 5) {
-                metaRightBadges
-                if let hsl = SmartTransforms.hslString(from: hex) {
-                    Button("HSL") {
-                        PasteController.shared.pasteString(hsl, label: hsl)
-                    }
-                    .buttonStyle(TuckPressButtonStyle())
-                    .font(.system(size: 10, weight: .bold))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .glassEffect(prefs.glassTheme.chromeGlass, in: Capsule())
-                }
-            }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 13)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
     }
 
     // 3. Smoked Obsidian Code Slab
     private var codeObsidianSlab: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            cardMetaHeader
-            HStack(spacing: 10) {
-                Capsule(style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color.cyan, Color.accentColor],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+        HStack(spacing: 10) {
+            Capsule(style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [Color.cyan, Color.accentColor],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
-                    .frame(width: 3)
+                )
+                .frame(width: 3)
 
-                Text(item.displayPreviewText)
-                    .font(.system(size: 11.8, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .lineSpacing(2.5)
-                    .lineLimit(4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            Text(item.displayPreviewText)
+                .font(.system(size: 11.8, weight: .medium, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.92))
+                .lineSpacing(2.5)
+                .lineLimit(4)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.top, 4)
+        .padding(.bottom, 12)
     }
 
     // 4. Editorial Vellum Text / Link / File / Secret Tile
     private var editorialArtifactTile: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            cardMetaHeader
-
+        VStack(alignment: .leading, spacing: 5) {
             if item.isSecret {
                 HStack(spacing: 10) {
                     // Live radial 60s countdown ring!
@@ -967,29 +1066,12 @@ private struct SpatialArtifactCard: View {
                     }
                 }
             } else if item.kind == .link {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(item.title)
-                            .font(.system(size: 14, weight: .semibold))
-                            .tracking(-0.15)
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        if let raw = item.text, let clean = SmartTransforms.cleanURL(raw) {
-                            Spacer(minLength: 4)
-                            Button {
-                                TuckHaptics.tap(.alignment)
-                                PasteController.shared.pasteString(clean, label: "Clean URL")
-                            } label: {
-                                Label("Clean", systemImage: "sparkles")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .foregroundStyle(Color.green)
-                            }
-                            .buttonStyle(TuckPressButtonStyle())
-                            .glassEffect(.regular.tint(Color.green.opacity(0.18)).interactive(), in: Capsule())
-                        }
-                    }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.title)
+                        .font(.system(size: 14, weight: .semibold))
+                        .tracking(-0.15)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
                     Text(item.text ?? "")
                         .font(.system(size: 11.2))
                         .foregroundStyle(.secondary)
@@ -1005,29 +1087,8 @@ private struct SpatialArtifactCard: View {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-    }
-
-    private var cardMetaHeader: some View {
-        HStack(spacing: 6) {
-            if let icon = store.iconForBundle(item.sourceBundleID) {
-                Image(nsImage: icon)
-                    .resizable()
-                    .frame(width: 14, height: 14)
-            } else {
-                Image(systemName: item.kind.symbol)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-            }
-
-            Text(item.isSecret ? "Secret Shield" : (item.kind == .note ? "Note" : (item.sourceAppName ?? item.kind.label)))
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(item.kind == .code ? Color.white.opacity(0.65) : Color.secondary)
-                .lineLimit(1)
-
-            Spacer(minLength: 4)
-            metaRightBadges
-        }
+        .padding(.top, 4)
+        .padding(.bottom, 12)
     }
 
     private var metaRightBadges: some View {
@@ -1059,54 +1120,6 @@ private struct SpatialArtifactCard: View {
             .padding(.vertical, 1.5)
             .background(Capsule().fill(Color.accentColor))
             .foregroundStyle(.white)
-    }
-
-    private var hoverActionStrip: some View {
-        GlassEffectContainer(spacing: 5) {
-            HStack(spacing: 5) {
-                if !item.isSecret {
-                    MiniOrbButton(symbol: item.isPinned ? "pin.fill" : "pin", active: item.isPinned, help: item.isPinned ? "Unpin" : "Pin") {
-                        TuckHaptics.tap(.alignment)
-                        store.togglePin(id: item.id)
-                    }
-                    MiniOrbButton(symbol: queuePosition != nil ? "rectangle.stack.fill" : "rectangle.stack.badge.plus", active: queuePosition != nil, help: "Deal/Merge Queue") {
-                        TuckHaptics.tap(.alignment)
-                        store.toggleQueue(id: item.id)
-                    }
-                }
-                if item.kind == .link, let raw = item.text {
-                    MiniOrbButton(symbol: "arrow.up.right.square", help: "Open Link") {
-                        if let u = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)) { NSWorkspace.shared.open(u) }
-                    }
-                } else if item.kind == .file, let first = item.fileURLs.first {
-                    MiniOrbButton(symbol: "folder", help: "Reveal in Finder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([first])
-                    }
-                } else if item.kind == .code, let raw = item.text, let pretty = SmartTransforms.prettyJSON(raw) {
-                    MiniOrbButton(symbol: "curlybraces", help: "Paste Pretty JSON") {
-                        PasteController.shared.pasteString(pretty, label: "Pretty JSON")
-                    }
-                } else if !item.isSecret && item.kind != .image && item.kind != .color {
-                    MiniOrbButton(symbol: "pencil", help: "Edit Inline") {
-                        draftText = item.text ?? ""
-                        store.editingID = item.id
-                        edge.enableKeyFocusForTyping()
-                    }
-                    MiniOrbButton(symbol: "textformat", help: "Paste Plain Text") {
-                        PasteController.shared.pasteItem(item, plainTextOnly: true)
-                    }
-                }
-
-                Spacer()
-
-                MiniOrbButton(symbol: "trash", destructive: true, help: "Delete") {
-                    TuckHaptics.tap(.alignment)
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
-                        store.delete(id: item.id)
-                    }
-                }
-            }
-        }
     }
 
     private var inlineEditorBody: some View {
@@ -1145,74 +1158,6 @@ private struct SpatialArtifactCard: View {
             }
         }
         .padding(12)
-    }
-
-    @ViewBuilder
-    private var cardContextMenu: some View {
-        Button("Paste") { PasteController.shared.pasteItem(item) }
-        if item.kind == .text || item.kind == .code || item.kind == .link || item.kind == .note {
-            Button("Paste as Plain Text") { PasteController.shared.pasteItem(item, plainTextOnly: true) }
-        }
-        Button("Copy Only") {
-            PasteController.shared.copyToPasteboard(item)
-            store.flashStatus("Copied to clipboard")
-        }
-        Divider()
-        if !item.isSecret {
-            Button(item.isPinned ? "Unpin" : "Pin to Top") { store.togglePin(id: item.id) }
-            Button(queuePosition != nil ? "Remove from Queue" : "Add to Deal Queue") { store.toggleQueue(id: item.id) }
-        }
-        if item.kind == .image {
-            Button("Markup / Redact / Crop…") { MarkupWindowController.shared.open(for: item) }
-            if let ocr = item.ocrText, !ocr.isEmpty {
-                Button("Paste Extracted OCR Text") { PasteController.shared.pasteString(ocr, label: "OCR text") }
-            }
-        }
-        if item.kind == .link, let raw = item.text {
-            if let clean = SmartTransforms.cleanURL(raw) {
-                Button("Paste Clean URL") { PasteController.shared.pasteString(clean, label: "Clean URL") }
-            }
-            Button("Open in Browser") {
-                if let u = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)) { NSWorkspace.shared.open(u) }
-            }
-        }
-        if item.kind == .code, let raw = item.text, let pretty = SmartTransforms.prettyJSON(raw) {
-            Button("Paste Pretty JSON") { PasteController.shared.pasteString(pretty, label: "Pretty JSON") }
-        }
-        if item.kind == .color, let hex = item.colorHex {
-            if let rgb = SmartTransforms.rgbString(from: hex) {
-                Button("Paste \(rgb)") { PasteController.shared.pasteString(rgb, label: rgb) }
-            }
-            if let hsl = SmartTransforms.hslString(from: hex) {
-                Button("Paste \(hsl)") { PasteController.shared.pasteString(hsl, label: hsl) }
-            }
-        }
-        if item.kind == .file, let first = item.fileURLs.first {
-            Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([first]) }
-        }
-        if !item.isSecret && (item.kind == .text || item.kind == .note || item.kind == .code || item.kind == .link) {
-            Button("Edit Inline") {
-                draftText = item.text ?? ""
-                store.editingID = item.id
-                edge.enableKeyFocusForTyping()
-            }
-        }
-        Divider()
-        Button("Delete", role: .destructive) { store.delete(id: item.id) }
-    }
-
-    private func dragProvider(for item: ClipItem) -> NSItemProvider {
-        switch item.kind {
-        case .image:
-            if let url = item.imageURL, let p = NSItemProvider(contentsOf: url) { return p }
-        case .file:
-            if let url = item.fileURLs.first, let p = NSItemProvider(contentsOf: url) { return p }
-        case .color:
-            return NSItemProvider(object: (item.colorHex ?? "") as NSString)
-        case .text, .code, .link, .note:
-            return NSItemProvider(object: (item.text ?? "") as NSString)
-        }
-        return NSItemProvider(object: item.displayPreviewText as NSString)
     }
 }
 

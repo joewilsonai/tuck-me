@@ -48,6 +48,7 @@ final class EdgePanelController: ObservableObject {
     @Published var isSearchExpanded: Bool = false
     @Published var isCaptureBarExpanded: Bool = false
     @Published var isDropTargeted: Bool = false
+    @Published var isDraggingOut: Bool = false
     @Published var edgeProximity: CGFloat = 0 // 0..1 magnetic anticipation as cursor nears the screen edge!
 
     @Published var wiggleMode: WigglePillMode = .hidden
@@ -401,6 +402,26 @@ final class EdgePanelController: ObservableObject {
 
     // MARK: - Spatial Hover & Liquid Glass Morph Choreography
 
+    func handleDragOutBegan() {
+        isDraggingOut = true
+        collapseWork?.cancel()
+        peekDismissWork?.cancel()
+    }
+
+    func handleDragOutEnded(succeeded: Bool) {
+        isDraggingOut = false
+        if succeeded {
+            TuckHaptics.tap(.generic)
+            ClipStore.shared.flashStatus("Dropped!")
+            if !TuckPrefs.shared.isDeskPinnedOpen {
+                collapseToHandle(animated: true)
+            }
+        } else {
+            // Cancelled drag — keep deck calmly open and resume normal hover auto-collapse
+            scheduleAutoCollapseIfNeeded(delay: 1.4)
+        }
+    }
+
     func panelHoverChanged(_ hovering: Bool) {
         isHoveringPanel = hovering
         if hovering {
@@ -411,6 +432,7 @@ final class EdgePanelController: ObservableObject {
                 transition(to: .desk, animated: true, fromKeyboard: false)
             }
         } else {
+            guard !isDraggingOut else { return }
             if mode == .peek {
                 schedulePeekDismiss(overrideDelay: 1.0)
             } else if mode == .desk {
@@ -512,6 +534,7 @@ final class EdgePanelController: ObservableObject {
     private func scheduleAutoCollapseIfNeeded(delay: TimeInterval) {
         collapseWork?.cancel()
         guard !TuckPrefs.shared.isDeskPinnedOpen,
+              !isDraggingOut,
               ClipStore.shared.editingID == nil,
               !isSettingsPresented,
               !isSearchFocused,
@@ -521,6 +544,7 @@ final class EdgePanelController: ObservableObject {
             guard let self,
                   self.mode == .desk,
                   !self.isHoveringPanel,
+                  !self.isDraggingOut,
                   !TuckPrefs.shared.isDeskPinnedOpen,
                   ClipStore.shared.editingID == nil,
                   !self.isSettingsPresented,
@@ -722,7 +746,7 @@ final class EdgePanelController: ObservableObject {
                 if self.wiggleMode != .hidden, let wp = self.wigglePanel, !wp.frame.contains(loc) {
                     self.hideWigglePill()
                 }
-                if self.mode == .desk, !TuckPrefs.shared.isDeskPinnedOpen,
+                if self.mode == .desk, !self.isDraggingOut, !TuckPrefs.shared.isDeskPinnedOpen,
                    ClipStore.shared.editingID == nil, !self.isSettingsPresented,
                    let ep = self.edgePanel, !ep.frame.contains(loc) {
                     self.collapseToHandle(animated: true)
