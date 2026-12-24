@@ -108,10 +108,10 @@ struct ClipItem: Identifiable, Equatable, Hashable {
         if isSecret {
             return SecretDetector.maskedPreview(for: text ?? "")
         }
-        if let t = text, !t.isEmpty {
+        if let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
             return t
         }
-        if let ocr = ocrText, !ocr.isEmpty {
+        if let ocr = ocrText?.trimmingCharacters(in: .whitespacesAndNewlines), !ocr.isEmpty {
             return ocr
         }
         if !filePaths.isEmpty {

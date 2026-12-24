@@ -767,30 +767,30 @@ private struct SpatialArtifactCard: View {
         return Color.white.opacity(prefs.glassTheme == .airy ? (isHovered ? 0.78 : 0.56) : (isHovered ? 0.50 : 0.30))
     }
 
-    // 1. Full-Bleed Photographic Plate (Always Edge-to-Edge, Top-Anchored for Tall Scrolling Captures!)
+    // 1. Full-Bleed Photographic Plate (Always 100% Edge-to-Edge, Top-Anchored for Tall Scrolling Captures!)
     private var fullBleedImagePlate: some View {
         ZStack(alignment: .bottomLeading) {
             if let url = item.imageURL, let img = NSImage(contentsOf: url) {
                 let isTallScroll = img.size.height > img.size.width * 1.65
-                Color.clear
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 152)
-                    .overlay(alignment: isTallScroll ? .top : .center) {
-                        Image(nsImage: img)
-                            .resizable()
-                            .scaledToFill()
-                    }
-                    .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(
-                        LinearGradient(
-                            colors: [.clear, .clear, Color.black.opacity(0.32)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                GeometryReader { geo in
+                    Image(nsImage: img)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: geo.size.width, height: geo.size.height, alignment: isTallScroll ? .top : .center)
+                        .clipped()
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 156)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    LinearGradient(
+                        colors: [.clear, .clear, Color.black.opacity(0.36)],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
-                    .padding(4)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                )
+                .padding(4)
 
                 if isTallScroll {
                     VStack {
@@ -802,7 +802,7 @@ private struct SpatialArtifactCard: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3.5)
-                                .glassEffect(.regular.tint(Color.black.opacity(0.52)), in: Capsule())
+                                .glassEffect(.regular.tint(Color.black.opacity(0.56)), in: Capsule())
                         }
                         Spacer()
                     }
