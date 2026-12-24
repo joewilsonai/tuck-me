@@ -47,8 +47,16 @@ final class ClipDragOverlayView: NSView, NSDraggingSource {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        // Always pass scroll events straight up to the enclosing NSScrollView for 120Hz silky inertia!
-        nextResponder?.scrollWheel(with: event)
+        // Walk up superviews to find the exact enclosing NSScrollView so scroll events NEVER stall on a nonactivating panel!
+        var parent: NSView? = superview
+        while let v = parent {
+            if let sv = v as? NSScrollView {
+                sv.scrollWheel(with: event)
+                return
+            }
+            parent = v.superview
+        }
+        super.scrollWheel(with: event)
     }
 
     override func mouseDown(with event: NSEvent) {

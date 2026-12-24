@@ -3,6 +3,88 @@ import AppKit
 import CryptoKit
 import SQLite3
 import SwiftUI
+import ImageIO
+
+// MARK: - Hardware-Accelerated Off-Main-Thread Image Thumbnail Cache (120Hz Scroll!)
+
+@MainActor
+final class ThumbnailCache: ObservableObject {
+    static let shared = ThumbnailCache()
+
+    struct Entry {
+        let thumb: NSImage
+        let originalSize: CGSize
+    }
+
+    private var entries: [String: Entry] = [:]
+    private var inFlight: Set<String> = []
+    @Published var revision: Int = 0
+
+    func entry(for url: URL) -> Entry? {
+        let key = url.path
+        if let hit = entries[key] { return hit }
+        if !inFlight.contains(key) {
+            inFlight.insert(key)
+            Task.detached(priority: .userInitiated) {
+                let loaded = Self.decodeThumbnail(url: url, maxPixel: 760)
+                await MainActor.run {
+                    self.inFlight.remove(key)
+                    if let loaded {
+                        self.entries[key] = loaded
+                        // Keep cache lean (at most 80 decoded thumbnails)
+                        if self.entries.count > 80, let dropKey = self.entries.keys.first(where: { $0 != key }) {
+                            self.entries.removeValue(forKey: dropKey)
+                        }
+                        self.revision &+= 1
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    func invalidate(url: URL) {
+        entries.removeValue(forKey: url.path)
+        revision &+= 1
+    }
+
+    nonisolated private static func decodeThumbnail(url: URL, maxPixel: Int) -> Entry? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        var origW: CGFloat = 0
+        var origH: CGFloat = 0
+        if let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] {
+            origW = (props[kCGImagePropertyPixelWidth] as? CGFloat) ?? 0
+            origH = (props[kCGImagePropertyPixelHeight] as? CGFloat) ?? 0
+        }
+        // For tall scrolling captures (aspect > 1.8), crop a crisp top slice at display width so text stays tack-sharp!
+        if origW > 0, origH > origW * 1.8, let full = CGImageSourceCreateImageAtIndex(src, 0, nil) {
+            let sliceH = min(full.height, Int(Double(full.width) * 1.15))
+            if let topCrop = full.cropping(to: CGRect(x: 0, y: 0, width: full.width, height: sliceH)) {
+                let scale = min(1.0, Double(maxPixel) / Double(max(topCrop.width, topCrop.height)))
+                let tw = max(1, Int(Double(topCrop.width) * scale))
+                let th = max(1, Int(Double(topCrop.height) * scale))
+                let cs = CGColorSpaceCreateDeviceRGB()
+                if let ctx = CGContext(data: nil, width: tw, height: th, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                    ctx.interpolationQuality = .high
+                    ctx.draw(topCrop, in: CGRect(x: 0, y: 0, width: tw, height: th))
+                    if let cg = ctx.makeImage() {
+                        return Entry(thumb: NSImage(cgImage: cg, size: NSSize(width: tw, height: th)), originalSize: CGSize(width: origW, height: origH))
+                    }
+                }
+            }
+        }
+
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        let orig = CGSize(width: origW > 0 ? origW : CGFloat(cg.width), height: origH > 0 ? origH : CGFloat(cg.height))
+        return Entry(thumb: NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)), originalSize: orig)
+    }
+}
 
 // MARK: - Core Clip Model
 
@@ -1020,6 +1102,7 @@ final class ClipStore: ObservableObject {
         item.contentHash = SmartTransforms.sha256(pngData)
         items[idx] = item
         db.upsert(item)
+        ThumbnailCache.shared.invalidate(url: dst)
         if latestPeekItem?.id == id { latestPeekItem = item }
     }
 

@@ -11,19 +11,23 @@ struct EdgeRootView: View {
     @Namespace private var morphNS
 
     var body: some View {
-        GlassEffectContainer(spacing: 14) {
-            ZStack(alignment: prefs.edgeSide == .right ? .trailing : .leading) {
-                switch edge.mode {
-                case .handle:
+        // CRITICAL macOS 27 rule: NEVER wrap a ScrollView inside GlassEffectContainer!
+        // Use GlassEffectContainer only for non-scrolling chrome/morph surfaces; keep SpatialDeckView's ScrollView native!
+        ZStack(alignment: prefs.edgeSide == .right ? .trailing : .leading) {
+            switch edge.mode {
+            case .handle:
+                GlassEffectContainer(spacing: 14) {
                     LivingEdgeSliver(morphNS: morphNS)
-                case .peek:
-                    PeekArtifactView(morphNS: morphNS)
-                case .desk:
-                    SpatialDeckView(morphNS: morphNS)
                 }
+            case .peek:
+                GlassEffectContainer(spacing: 14) {
+                    PeekArtifactView(morphNS: morphNS)
+                }
+            case .desk:
+                SpatialDeckView(morphNS: morphNS)
             }
-            .frame(width: edge.panelSize.width, height: edge.panelSize.height, alignment: prefs.edgeSide == .right ? .trailing : .leading)
         }
+        .frame(width: edge.panelSize.width, height: edge.panelSize.height, alignment: prefs.edgeSide == .right ? .trailing : .leading)
         .onHover { hovering in
             edge.panelHoverChanged(hovering)
         }
@@ -372,8 +376,8 @@ private struct SpatialDeckView: View {
                 .transition(.scale(scale: 0.94).combined(with: .opacity))
             }
 
-            // 3. Detached Floating Liquid Glass Clip Artifacts (100% Silky Scroll — Zero Bleed-Through Gaps!)
-            ScrollView(.vertical, showsIndicators: false) {
+            // 3. Detached Floating Liquid Glass Clip Artifacts (Pure Native NSScrollView — Clipped Cleanly Above Queue!)
+            ScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     let pinned = store.pinnedItems
                     let live = store.liveItems
@@ -412,13 +416,12 @@ private struct SpatialDeckView: View {
                 .padding(.horizontal, 10)
                 .padding(.top, 2)
                 .padding(.bottom, 16)
+                // Invisible hit-catcher inside scrollable content so 100% of gaps catch scroll events!
+                .background(Color.black.opacity(0.01))
             }
-            // Optically invisible 0.01 hit-catcher keeps 100% of scroll wheel events inside Tuck Me across the 10pt card gaps!
-            .background(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(Color.black.opacity(0.01))
-            )
-            .contentShape(Rectangle())
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black.opacity(0.01))
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
 
             // 4. Floating Deal & Merge Queue Capsule (Materializes Only When Queued!)
             if !store.queueIDs.isEmpty {
@@ -644,8 +647,8 @@ private struct SpatialArtifactCard: View {
     let shortcutIndex: Int?
 
     @ObservedObject var store = ClipStore.shared
-    @ObservedObject var edge = EdgePanelController.shared
     @ObservedObject var prefs = TuckPrefs.shared
+    @ObservedObject var thumbCache = ThumbnailCache.shared
     @State private var isHovered = false
     @State private var pastePulse = false
     @State private var draftText = ""
@@ -708,7 +711,7 @@ private struct SpatialArtifactCard: View {
                         onEdit: {
                             draftText = item.text ?? ""
                             store.editingID = item.id
-                            edge.enableKeyFocusForTyping()
+                            EdgePanelController.shared.enableKeyFocusForTyping()
                         }
                     )
                 }
@@ -792,7 +795,7 @@ private struct SpatialArtifactCard: View {
                 MiniOrbButton(symbol: "pencil", help: "Edit Inline") {
                     draftText = item.text ?? ""
                     store.editingID = item.id
-                    edge.enableKeyFocusForTyping()
+                    EdgePanelController.shared.enableKeyFocusForTyping()
                 }
                 MiniOrbButton(symbol: "textformat", help: "Paste Plain Text") {
                     PasteController.shared.pasteItem(item, plainTextOnly: true)
@@ -852,33 +855,44 @@ private struct SpatialArtifactCard: View {
         return Color.white.opacity(prefs.glassTheme == .airy ? (isHovered ? 0.78 : 0.56) : (isHovered ? 0.50 : 0.30))
     }
 
-    // 1. Full-Bleed Photographic Plate (Always 100% Edge-to-Edge, Top-Anchored, Cleanly Draggable Out!)
+    // 1. Full-Bleed Photographic Plate (Off-Main-Thread ImageIO Cached Thumbnail — 120Hz Silky Scroll!)
     private var fullBleedImagePlate: some View {
         ZStack(alignment: .topTrailing) {
-            if let url = item.imageURL, let img = NSImage(contentsOf: url) {
-                let isTallScroll = img.size.height > img.size.width * 1.65
-                GeometryReader { geo in
-                    Image(nsImage: img)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: geo.size.width, height: geo.size.height, alignment: isTallScroll ? .top : .center)
-                        .clipped()
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 146)
-                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                .padding(.top, 5)
-                .padding(.horizontal, 5)
+            if let url = item.imageURL {
+                let _ = thumbCache.revision
+                if let entry = thumbCache.entry(for: url) {
+                    let isTallScroll = entry.originalSize.height > entry.originalSize.width * 1.65
+                    GeometryReader { geo in
+                        Image(nsImage: entry.thumb)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: geo.size.width, height: geo.size.height, alignment: isTallScroll ? .top : .center)
+                            .clipped()
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 146)
+                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .padding(.top, 5)
+                    .padding(.horizontal, 5)
 
-                if isTallScroll && !isHovered {
-                    Label("Scroll · \(Int(img.size.height))px", systemImage: "arrow.up.and.down")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3.5)
-                        .glassEffect(.regular.tint(Color.black.opacity(0.56)), in: Capsule())
-                        .padding(11)
+                    if isTallScroll && !isHovered {
+                        Label("Scroll · \(Int(entry.originalSize.height))px", systemImage: "arrow.up.and.down")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .glassEffect(.regular.tint(Color.black.opacity(0.56)), in: Capsule())
+                            .padding(11)
+                    }
+                } else {
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 146)
+                        .overlay(ProgressView().controlSize(.small))
+                        .padding(.top, 5)
+                        .padding(.horizontal, 5)
                 }
             }
         }
@@ -1138,7 +1152,7 @@ private struct SpatialArtifactCard: View {
             HStack(spacing: 6) {
                 Button("Cancel") {
                     store.editingID = nil
-                    edge.releaseKeyFocus()
+                    EdgePanelController.shared.releaseKeyFocus()
                 }
                 .buttonStyle(TuckPressButtonStyle())
                 .font(.system(size: 11.5, weight: .medium))
@@ -1150,7 +1164,7 @@ private struct SpatialArtifactCard: View {
                     TuckHaptics.tap(.generic)
                     store.updateText(id: item.id, newText: draftText)
                     store.editingID = nil
-                    edge.releaseKeyFocus()
+                    EdgePanelController.shared.releaseKeyFocus()
                 }
                 .buttonStyle(TuckPressButtonStyle())
                 .font(.system(size: 11.5, weight: .bold))
