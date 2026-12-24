@@ -29,17 +29,19 @@ final class TuckMeApp: NSObject, NSApplicationDelegate {
             return
         }
 
-        // Start core systems
         _ = ClipStore.shared
         ClipboardWatcher.shared.start()
         WiggleDetector.shared.start()
         EdgePanelController.shared.start()
         setupStatusBarMenu()
 
-        // Optional launch arg for instant QA / first-run welcome view
         if CommandLine.arguments.contains("--show-desk") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 EdgePanelController.shared.showDesk(animated: false)
+            }
+        } else if !TuckPrefs.shared.hasCompletedOnboarding && !CommandLine.arguments.contains("--skip-onboarding") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                EdgePanelController.shared.showOnboarding()
             }
         }
     }
@@ -63,13 +65,13 @@ extension TuckMeApp: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
-        let openItem = NSMenuItem(title: "Open Living Desk", action: #selector(openDesk), keyEquivalent: "v")
+        let openItem = NSMenuItem(title: "Open Spatial Deck", action: #selector(openDesk), keyEquivalent: "v")
         openItem.keyEquivalentModifierMask = [.option]
         openItem.target = self
         menu.addItem(openItem)
 
         let pinItem = NSMenuItem(
-            title: TuckPrefs.shared.isDeskPinnedOpen ? "Unpin Living Desk (Auto-Tuck)" : "Pin Living Desk Open",
+            title: TuckPrefs.shared.isDeskPinnedOpen ? "Unpin Spatial Deck" : "Pin Spatial Deck Open",
             action: #selector(togglePinDesk),
             keyEquivalent: ""
         )
@@ -78,10 +80,14 @@ extension TuckMeApp: NSMenuDelegate {
 
         menu.addItem(.separator())
 
+        let captureItem = NSMenuItem(title: "Unified Capture (Snap · Scroll · OCR · Markup)", action: #selector(runRegion), keyEquivalent: "4")
+        captureItem.keyEquivalentModifierMask = [.shift, .command]
+        captureItem.target = self
+        menu.addItem(captureItem)
+
         let captures: [(String, Selector)] = [
-            ("Capture Region…", #selector(runRegion)),
-            ("Capture Window…", #selector(runWindow)),
             ("Scrolling Capture…", #selector(runScroll)),
+            ("Capture Window…", #selector(runWindow)),
             ("Grab Screen Text (OCR)…", #selector(runOCR)),
             ("Pick Screen Color…", #selector(runColor)),
             ("New Quick Note", #selector(runNote))
@@ -94,12 +100,16 @@ extension TuckMeApp: NSMenuDelegate {
 
         menu.addItem(.separator())
 
+        let setupItem = NSMenuItem(title: "Setup & Glass Appearance…", action: #selector(openOnboarding), keyEquivalent: ",")
+        setupItem.target = self
+        menu.addItem(setupItem)
+
         let pauseTitle = TuckPrefs.shared.isPaused ? "Resume Clipboard Watching" : "Pause Clipboard Watching"
         let pauseItem = NSMenuItem(title: pauseTitle, action: #selector(togglePause), keyEquivalent: "")
         pauseItem.target = self
         menu.addItem(pauseItem)
 
-        let edgeTitle = TuckPrefs.shared.edgeSide == .right ? "Move Strip to Left Edge" : "Move Strip to Right Edge"
+        let edgeTitle = TuckPrefs.shared.edgeSide == .right ? "Move Sliver to Left Edge" : "Move Sliver to Right Edge"
         let edgeItem = NSMenuItem(title: edgeTitle, action: #selector(flipEdge), keyEquivalent: "")
         edgeItem.target = self
         menu.addItem(edgeItem)
@@ -113,11 +123,12 @@ extension TuckMeApp: NSMenuDelegate {
 
     @objc private func openDesk() { EdgePanelController.shared.toggleDesk(fromKeyboard: false) }
     @objc private func togglePinDesk() { EdgePanelController.shared.togglePinDeskOpen() }
-    @objc private func runRegion() { CaptureEngine.shared.captureRegion() }
+    @objc private func runRegion() { CaptureEngine.shared.openUnifiedViewfinder(immediateScrollOnRelease: false) }
     @objc private func runWindow() { CaptureEngine.shared.captureWindow() }
     @objc private func runScroll() { CaptureEngine.shared.startScrollingCapture() }
     @objc private func runOCR() { CaptureEngine.shared.captureOCRText() }
     @objc private func runColor() { CaptureEngine.shared.captureColor() }
+    @objc private func openOnboarding() { EdgePanelController.shared.showOnboarding() }
     @objc private func runNote() {
         _ = ClipStore.shared.createQuickNote()
         EdgePanelController.shared.showDesk(animated: true)

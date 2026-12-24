@@ -423,6 +423,145 @@ extension Color {
     }
 }
 
+// MARK: - Optical Glass Theme System & Haptics
+
+enum GlassTheme: String, CaseIterable, Identifiable {
+    case airy = "Ultra-Airy"
+    case obsidian = "Obsidian"
+    case adaptive = "System"
+
+    var id: String { rawValue }
+
+    var subtitle: String {
+        switch self {
+        case .airy: return "Clear spatial lensing — light, weightless refraction"
+        case .obsidian: return "Smoked dark glass with prismatic rim contrast"
+        case .adaptive: return "Native macOS 27 adaptive regular glass"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .airy: return "sparkles"
+        case .obsidian: return "moon.stars.fill"
+        case .adaptive: return "circle.lefthalf.filled"
+        }
+    }
+
+    var cardGlass: Glass {
+        switch self {
+        case .airy:
+            // Pure optical clear crystal glass — weightless refraction with luminous Fresnel rim
+            return .clear.tint(Color.white.opacity(0.06)).interactive()
+        case .obsidian:
+            // Deep smoked midnight-obsidian glass for aggressive contrast + prismatic rim
+            return .regular.tint(Color(red: 0.03, green: 0.05, blue: 0.13).opacity(0.78)).interactive()
+        case .adaptive:
+            return .regular.interactive()
+        }
+    }
+
+    var chromeGlass: Glass {
+        switch self {
+        case .airy:
+            return .clear.tint(Color.white.opacity(0.09)).interactive()
+        case .obsidian:
+            return .regular.tint(Color(red: 0.04, green: 0.06, blue: 0.15).opacity(0.82)).interactive()
+        case .adaptive:
+            return .regular.interactive()
+        }
+    }
+
+    var staticGlass: Glass {
+        switch self {
+        case .airy:
+            return .clear.tint(Color.white.opacity(0.06))
+        case .obsidian:
+            return .regular.tint(Color(red: 0.03, green: 0.05, blue: 0.13).opacity(0.78))
+        case .adaptive:
+            return .regular
+        }
+    }
+
+    var appKitStyle: NSGlassEffectView.Style {
+        self == .airy ? .clear : .regular
+    }
+
+    var appKitTint: NSColor? {
+        switch self {
+        case .airy: return NSColor.white.withAlphaComponent(0.08)
+        case .obsidian: return NSColor(srgbRed: 0.05, green: 0.06, blue: 0.10, alpha: 0.62)
+        case .adaptive: return nil
+        }
+    }
+
+    /// Subtle specular rim stroke for optical glass polish
+    var rimOpacity: Double {
+        switch self {
+        case .airy: return 0.36
+        case .obsidian: return 0.28
+        case .adaptive: return 0.22
+        }
+    }
+}
+
+enum TuckHaptics {
+    @MainActor
+    static func tap(_ pattern: NSHapticFeedbackManager.FeedbackPattern = .alignment) {
+        guard TuckPrefs.shared.hapticsEnabled else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
+    }
+}
+
+// MARK: - macOS System ⇧⌘4 Symbolic Hotkey Takeover (Clean & Reversible)
+
+enum SystemHotkeyManager {
+    private static let backupKey = "tuckme.stockShiftCmd4WasEnabled"
+
+    /// Cleanly disables (or restores) macOS stock ⇧⌘4 (symbolic hotkey ID 30) and refreshes system hotkeys immediately.
+    static func setShiftCmd4Takeover(_ enabled: Bool) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            if enabled {
+                if UserDefaults.standard.object(forKey: backupKey) == nil {
+                    UserDefaults.standard.set(true, forKey: backupKey)
+                }
+                setSymbolicKey30(enabled: false)
+            } else {
+                let restore = UserDefaults.standard.object(forKey: backupKey) as? Bool ?? true
+                setSymbolicKey30(enabled: restore)
+            }
+        }
+    }
+
+    private static func setSymbolicKey30(enabled: Bool) {
+        let plist = NSHomeDirectory() + "/Library/Preferences/com.apple.symbolichotkeys.plist"
+        let flag = enabled ? "true" : "false"
+        let pb = Process()
+        pb.executableURL = URL(fileURLWithPath: "/usr/libexec/PlistBuddy")
+        pb.arguments = ["-c", "Set :AppleSymbolicHotKeys:30:enabled \(flag)", plist]
+        try? pb.run()
+        pb.waitUntilExit()
+
+        // Flush cfprefsd cache & ask macOS to re-read symbolic hotkeys without logout!
+        let flush = Process()
+        flush.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+        flush.arguments = ["read", "com.apple.symbolichotkeys", "AppleSymbolicHotKeys"]
+        flush.standardOutput = Pipe()
+        flush.standardError = Pipe()
+        try? flush.run()
+        flush.waitUntilExit()
+
+        let activatePath = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings"
+        if FileManager.default.isExecutableFile(atPath: activatePath) {
+            let act = Process()
+            act.executableURL = URL(fileURLWithPath: activatePath)
+            act.arguments = ["-u"]
+            try? act.run()
+            act.waitUntilExit()
+        }
+    }
+}
+
 // MARK: - Preferences Store
 
 enum EdgeSide: String, CaseIterable, Identifiable {
@@ -437,6 +576,18 @@ final class TuckPrefs: ObservableObject {
 
     @Published var edgeSide: EdgeSide {
         didSet { UserDefaults.standard.set(edgeSide.rawValue, forKey: "edgeSide") }
+    }
+    @Published var glassTheme: GlassTheme {
+        didSet { UserDefaults.standard.set(glassTheme.rawValue, forKey: "glassTheme") }
+    }
+    @Published var takeOverShiftCmd4: Bool {
+        didSet { UserDefaults.standard.set(takeOverShiftCmd4, forKey: "takeOverShiftCmd4") }
+    }
+    @Published var hasCompletedOnboarding: Bool {
+        didSet { UserDefaults.standard.set(hasCompletedOnboarding, forKey: "hasCompletedOnboarding") }
+    }
+    @Published var hapticsEnabled: Bool {
+        didSet { UserDefaults.standard.set(hapticsEnabled, forKey: "hapticsEnabled") }
     }
     @Published var autoPeekOnCopy: Bool {
         didSet { UserDefaults.standard.set(autoPeekOnCopy, forKey: "autoPeekOnCopy") }
@@ -470,6 +621,10 @@ final class TuckPrefs: ObservableObject {
     private init() {
         let d = UserDefaults.standard
         edgeSide = EdgeSide(rawValue: d.string(forKey: "edgeSide") ?? "") ?? .right
+        glassTheme = GlassTheme(rawValue: d.string(forKey: "glassTheme") ?? "") ?? .airy
+        takeOverShiftCmd4 = d.object(forKey: "takeOverShiftCmd4") as? Bool ?? true
+        hasCompletedOnboarding = d.object(forKey: "hasCompletedOnboarding") as? Bool ?? false
+        hapticsEnabled = d.object(forKey: "hapticsEnabled") as? Bool ?? true
         autoPeekOnCopy = d.object(forKey: "autoPeekOnCopy") as? Bool ?? true
         wiggleEnabled = d.object(forKey: "wiggleEnabled") as? Bool ?? true
         selectionWiggleEnabled = d.object(forKey: "selectionWiggleEnabled") as? Bool ?? true

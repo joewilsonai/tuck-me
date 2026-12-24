@@ -2,32 +2,36 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
-// MARK: - Root Switcher inside the Liquid Glass Edge Panel
+// MARK: - Spatial Optical Root (Zero Box-in-a-Box — Pure Detached macOS 27 Liquid Glass!)
 
 struct EdgeRootView: View {
     @ObservedObject var edge = EdgePanelController.shared
     @ObservedObject var store = ClipStore.shared
     @ObservedObject var prefs = TuckPrefs.shared
+    @Namespace private var morphNS
 
     var body: some View {
-        ZStack {
-            switch edge.mode {
-            case .handle:
-                EdgeHandleView()
-            case .peek:
-                PeekConfirmationCard()
-            case .desk:
-                LivingDeskPanelView()
+        GlassEffectContainer(spacing: 14) {
+            ZStack(alignment: prefs.edgeSide == .right ? .trailing : .leading) {
+                switch edge.mode {
+                case .handle:
+                    LivingEdgeSliver(morphNS: morphNS)
+                case .peek:
+                    PeekArtifactView(morphNS: morphNS)
+                case .desk:
+                    SpatialDeckView(morphNS: morphNS)
+                }
             }
+            .frame(width: edge.panelSize.width, height: edge.panelSize.height, alignment: prefs.edgeSide == .right ? .trailing : .leading)
         }
-        .frame(width: edge.panelSize.width, height: edge.panelSize.height)
         .onHover { hovering in
             edge.panelHoverChanged(hovering)
         }
         .onDrop(of: [.fileURL, .image, .png, .utf8PlainText, .url], isTargeted: $edge.isDropTargeted) { providers in
             let ok = ClipboardWatcher.shared.ingestDroppedProviders(providers, triggerPeek: false)
             if ok {
-                store.flashStatus("Tucked into Living Desk")
+                TuckHaptics.tap(.generic)
+                store.flashStatus("Tucked into Spatial Deck")
                 edge.showDesk(animated: true)
             }
             return ok
@@ -35,111 +39,151 @@ struct EdgeRootView: View {
     }
 }
 
-// MARK: - Resting Stage: Whisper-Thin Liquid Glass Edge Handle & Drop Target
+// MARK: - Stage 0: Living Optical Edge Sliver (Magnetic Anticipation + Content Chroma Reflection)
 
-private struct EdgeHandleView: View {
+private struct LivingEdgeSliver: View {
+    let morphNS: Namespace.ID
     @ObservedObject var store = ClipStore.shared
     @ObservedObject var edge = EdgePanelController.shared
+    @ObservedObject var prefs = TuckPrefs.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var ambientChroma: Color {
+        if edge.isDropTargeted { return .accentColor }
+        if let latest = store.items.first {
+            if latest.isSecret { return .orange }
+            if latest.kind == .color, let hex = latest.colorHex { return Color(hex: hex) }
+        }
+        if !store.queueIDs.isEmpty { return .accentColor }
+        return Color.white
+    }
 
     var body: some View {
-        VStack(spacing: 6) {
+        let prox = reduceMotion ? 0 : edge.edgeProximity
+        let w: CGFloat = 10 + prox * 3.5
+        let h: CGFloat = 88 + prox * 16
+
+        VStack(spacing: 5) {
             if !store.queueIDs.isEmpty {
                 Circle()
                     .fill(Color.accentColor)
-                    .frame(width: 5, height: 5)
+                    .frame(width: 4.5, height: 4.5)
+                    .shadow(color: Color.accentColor.opacity(0.8), radius: 3)
             }
             Capsule(style: .continuous)
-                .fill(edge.isDropTargeted ? Color.accentColor : Color.primary.opacity(0.42))
-                .frame(width: 3.5, height: 34)
+                .fill(ambientChroma.opacity(0.55 + prox * 0.35))
+                .frame(width: 3, height: 30 + prox * 12)
+                .shadow(color: ambientChroma.opacity(0.55), radius: 4)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(width: w, height: h)
+        .glassEffect(prefs.glassTheme.cardGlass, in: Capsule())
+        .glassEffectID("morphSurface", in: morphNS)
+        .overlay(
+            Capsule()
+                .stroke(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.55), ambientChroma.opacity(0.30)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.75
+                )
+        )
+        .padding(.horizontal, 4)
+        .animation(.spring(response: 0.28, dampingFraction: 0.85), value: prox)
         .contentShape(Rectangle())
         .onTapGesture {
+            TuckHaptics.tap(.alignment)
             edge.showDesk(animated: true)
         }
-        .help("Hover, click, drop, or press ⌥V to open Tuck Me")
+        .help("Hover edge, drop anything, wiggle over text, or press ⌥V")
     }
 }
 
-// MARK: - Stage 1: Smart Confirmation Peek Card (Single ⌘C / Capture)
+// MARK: - Stage 1: Liquid-Morphing Confirmation Peek Artifact
 
-private struct PeekConfirmationCard: View {
+private struct PeekArtifactView: View {
+    let morphNS: Namespace.ID
     @ObservedObject var store = ClipStore.shared
     @ObservedObject var edge = EdgePanelController.shared
+    @ObservedObject var prefs = TuckPrefs.shared
 
     var body: some View {
         if let item = store.latestPeekItem ?? store.items.first {
-            VStack(alignment: .leading, spacing: 9) {
-                HStack(spacing: 8) {
-                    // Leading Visual (Thumbnail, Color Swatch, or App Icon)
-                    peekLeadingVisual(for: item)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    peekHeroVisual(for: item)
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 5) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
                             if item.isSecret {
-                                Label("Secret · \(item.secretSecondsRemaining ?? 60)s", systemImage: "lock.shield.fill")
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                Label("Shreds in \(item.secretSecondsRemaining ?? 60)s", systemImage: "lock.shield.fill")
+                                    .font(.system(size: 11, weight: .semibold))
                                     .monospacedDigit()
                                     .foregroundStyle(.orange)
                             } else {
                                 Text("Tucked")
-                                    .font(.system(size: 11, weight: .semibold))
+                                    .font(.system(size: 11.5, weight: .semibold))
                                     .foregroundStyle(Color.accentColor)
                                 if let app = item.sourceAppName, !app.isEmpty {
-                                    Text("· \(app)")
-                                        .font(.system(size: 11, weight: .medium))
+                                    Text(app)
+                                        .font(.system(size: 11.5, weight: .medium))
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
                                 }
                             }
                             Spacer()
                             Button {
+                                TuckHaptics.tap(.alignment)
                                 edge.showDesk(animated: true)
                             } label: {
-                                Label("Desk", systemImage: "sidebar.right")
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
                                     .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 24, height: 24)
                             }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(.secondary)
+                            .buttonStyle(TuckPressButtonStyle())
+                            .glassEffect(prefs.glassTheme.chromeGlass, in: Circle())
+                            .help("Open Spatial Deck")
                         }
 
                         Text(item.displayPreviewText.replacingOccurrences(of: "\n", with: " "))
-                            .font(item.kind == .code ? .system(size: 11.5, design: .monospaced) : .system(size: 12.5, weight: .medium))
+                            .font(item.kind == .code ? .system(size: 12, design: .monospaced) : .system(size: 13, weight: .medium))
                             .foregroundStyle(.primary)
                             .lineLimit(2)
                     }
                 }
 
-                // 1-Tap Instant Actions Row
                 GlassEffectContainer(spacing: 6) {
                     HStack(spacing: 6) {
                         if !item.isSecret {
-                            PeekActionChip(title: item.isPinned ? "Pinned" : "Pin", symbol: item.isPinned ? "pin.fill" : "pin") {
+                            SpatialChip(title: item.isPinned ? "Pinned" : "Pin", symbol: item.isPinned ? "pin.fill" : "pin", active: item.isPinned) {
+                                TuckHaptics.tap(.alignment)
                                 store.togglePin(id: item.id)
                             }
                         }
 
                         if item.kind == .image {
-                            PeekActionChip(title: "Markup", symbol: "pencil.tip.crop.circle") {
+                            SpatialChip(title: "Markup", symbol: "pencil.tip.crop.circle") {
                                 edge.collapseToHandle(animated: true)
                                 MarkupWindowController.shared.open(for: item)
                             }
                             if let ocr = item.ocrText, !ocr.isEmpty {
-                                PeekActionChip(title: "Paste OCR", symbol: "text.viewfinder") {
+                                SpatialChip(title: "Paste OCR", symbol: "text.viewfinder") {
                                     PasteController.shared.pasteString(ocr, label: "OCR text")
                                 }
                             }
                         } else if item.kind == .link, let raw = item.text, let clean = SmartTransforms.cleanURL(raw) {
-                            PeekActionChip(title: "Clean URL", symbol: "sparkles") {
-                                PasteController.shared.pasteString(clean, label: "Cleaned URL")
+                            SpatialChip(title: "Clean URL", symbol: "sparkles") {
+                                PasteController.shared.pasteString(clean, label: "Clean URL")
                             }
-                        } else if item.kind == .text || item.kind == .note || item.kind == .code {
-                            PeekActionChip(title: "Edit", symbol: "pencil") {
+                        } else if !item.isSecret {
+                            SpatialChip(title: "Edit", symbol: "pencil") {
                                 edge.showDesk(animated: true)
                                 store.editingID = item.id
                                 edge.enableKeyFocusForTyping()
                             }
-                            PeekActionChip(title: "Plain", symbol: "textformat") {
+                            SpatialChip(title: "Plain", symbol: "textformat") {
                                 PasteController.shared.pasteItem(item, plainTextOnly: true)
                             }
                         }
@@ -147,402 +191,459 @@ private struct PeekConfirmationCard: View {
                         Spacer(minLength: 2)
 
                         if !item.isSecret {
-                            PeekActionChip(title: store.queueIDs.contains(item.id) ? "Queued" : "Queue", symbol: "rectangle.stack.badge.plus") {
+                            let q = store.queueIDs.contains(item.id)
+                            SpatialChip(title: q ? "Queued" : "Queue", symbol: q ? "rectangle.stack.fill" : "rectangle.stack.badge.plus", active: q) {
+                                TuckHaptics.tap(.alignment)
                                 store.toggleQueue(id: item.id)
                             }
                         }
                     }
                 }
             }
-            .padding(13)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        } else {
-            Text("Tuck Me Ready")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.secondary)
+            .padding(15)
+            .glassEffect(peekGlass(for: item), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .glassEffectID("morphSurface", in: morphNS)
+            .glassEffectTransition(.matchedGeometry)
+            .overlay(opticalRim(cornerRadius: 22, accent: item.kind == .color ? item.colorHex.map(Color.init(hex:)) : nil))
+            .shadow(color: .black.opacity(0.14), radius: 18, y: 8)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
         }
     }
 
+    private func peekGlass(for item: ClipItem) -> Glass {
+        if item.isSecret {
+            return .regular.tint(Color.orange.opacity(0.24)).interactive()
+        }
+        if item.kind == .color, let hex = item.colorHex {
+            return .clear.tint(Color(hex: hex).opacity(0.32)).interactive()
+        }
+        return prefs.glassTheme.cardGlass
+    }
+
     @ViewBuilder
-    private func peekLeadingVisual(for item: ClipItem) -> some View {
+    private func peekHeroVisual(for item: ClipItem) -> some View {
         if item.kind == .image, let url = item.imageURL, let img = NSImage(contentsOf: url) {
             Image(nsImage: img)
                 .resizable()
                 .aspectRatio(contentMode: .fill)
-                .frame(width: 52, height: 52)
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.primary.opacity(0.12), lineWidth: 0.75))
+                .frame(width: 54, height: 54)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.25), lineWidth: 0.75))
         } else if item.kind == .color, let hex = item.colorHex {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            Circle()
                 .fill(Color(hex: hex))
                 .frame(width: 44, height: 44)
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.primary.opacity(0.18), lineWidth: 0.75))
+                .overlay(Circle().stroke(Color.white.opacity(0.55), lineWidth: 1.5))
+                .shadow(color: Color(hex: hex).opacity(0.45), radius: 8)
         } else if let appIcon = store.iconForBundle(item.sourceBundleID) {
             Image(nsImage: appIcon)
                 .resizable()
-                .frame(width: 32, height: 32)
+                .frame(width: 34, height: 34)
                 .padding(5)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.06)))
+                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.06)))
         } else {
             Image(systemName: item.kind.symbol)
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(Color.accentColor)
-                .frame(width: 38, height: 38)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.accentColor.opacity(0.12)))
+                .frame(width: 40, height: 40)
+                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.accentColor.opacity(0.14)))
         }
+    }
+
+    private func opticalRim(cornerRadius: CGFloat, accent: Color? = nil) -> some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .stroke(
+                LinearGradient(
+                    colors: [
+                        (accent ?? Color.white).opacity(prefs.glassTheme.rimOpacity + 0.14),
+                        Color.white.opacity(0.06)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                lineWidth: 0.85
+            )
     }
 }
 
-private struct PeekActionChip: View {
-    let title: String
-    let symbol: String
-    let action: () -> Void
+// MARK: - Stage 2: Weightless Spatial Deck (Detached Floating Liquid Glass Artifacts!)
 
-    var body: some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(.system(size: 11, weight: .medium))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-        }
-        .buttonStyle(TuckPressButtonStyle())
-        .glassEffect(.regular.interactive(), in: Capsule())
-    }
-}
-
-// MARK: - Stage 2: Full Living Desk Edge Strip
-
-private struct LivingDeskPanelView: View {
+private struct SpatialDeckView: View {
+    let morphNS: Namespace.ID
     @ObservedObject var store = ClipStore.shared
     @ObservedObject var edge = EdgePanelController.shared
     @ObservedObject var prefs = TuckPrefs.shared
     @ObservedObject var capture = CaptureEngine.shared
+    @Namespace private var cmdNS
+    @State private var appeared = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 0) {
-            // 1. Header Bar (Title + Pin Open + Settings)
-            HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "paperclip")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(Color.accentColor)
-                    Text("Tuck Me")
-                        .font(.system(size: 14, weight: .semibold))
-                    if prefs.isPaused {
-                        Text("PAUSED")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.orange.opacity(0.22)))
-                            .foregroundStyle(.orange)
-                    }
-                }
+        VStack(spacing: 9) {
+            // 1. Dynamic-Island Morphing Optical Command Capsule
+            morphingCommandCapsule
+                .padding(.horizontal, 10)
+                .padding(.top, 6)
 
-                Spacer()
-
-                Text("⌥V")
-                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(Color.primary.opacity(0.14), lineWidth: 0.75))
-
-                Button {
-                    edge.togglePinDeskOpen()
-                } label: {
-                    Image(systemName: prefs.isDeskPinnedOpen ? "pin.fill" : "pin")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(prefs.isDeskPinnedOpen ? Color.accentColor : .secondary)
-                        .frame(width: 26, height: 26)
-                }
-                .buttonStyle(TuckPressButtonStyle())
-                .glassEffect(.regular.interactive(), in: Circle())
-                .help(prefs.isDeskPinnedOpen ? "Unpin Living Desk (auto-tuck)" : "Pin Living Desk Open")
-
-                Button {
-                    edge.isSettingsPresented.toggle()
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(edge.isSettingsPresented ? Color.accentColor : .secondary)
-                        .frame(width: 26, height: 26)
-                }
-                .buttonStyle(TuckPressButtonStyle())
-                .glassEffect(.regular.interactive(), in: Circle())
-                .popover(isPresented: $edge.isSettingsPresented, arrowEdge: .leading) {
-                    TuckSettingsView()
-                }
-                .help("Tuck Me Preferences")
+            // Optional morphing Capture Instruments Ribbon (unfolds smoothly when tapped!)
+            if edge.isCaptureBarExpanded {
+                captureInstrumentsRibbon
+                    .padding(.horizontal, 10)
+                    .transition(.asymmetric(
+                        insertion: .scale(scale: 0.94, anchor: .top).combined(with: .opacity),
+                        removal: .scale(scale: 0.96, anchor: .top).combined(with: .opacity)
+                    ))
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 12)
-            .padding(.bottom, 8)
 
-            // 2. CleanShot-Killer Built-In Capture Bar (6 One-Tap Tools)
-            GlassEffectContainer(spacing: 5) {
-                HStack(spacing: 5) {
-                    CaptureBarButton(title: "Region", symbol: "viewfinder") {
-                        CaptureEngine.shared.captureRegion()
-                    }
-                    CaptureBarButton(title: "Window", symbol: "macwindow") {
-                        CaptureEngine.shared.captureWindow()
-                    }
-                    CaptureBarButton(title: capture.isCapturingScroll ? "Stop" : "Scroll", symbol: "arrow.up.and.down.text.horizontal", active: capture.isCapturingScroll) {
-                        CaptureEngine.shared.startScrollingCapture()
-                    }
-                    CaptureBarButton(title: "OCR", symbol: "text.viewfinder") {
-                        CaptureEngine.shared.captureOCRText()
-                    }
-                    CaptureBarButton(title: "Color", symbol: "eyedropper") {
-                        CaptureEngine.shared.captureColor()
-                    }
-                    CaptureBarButton(title: "Note", symbol: "plus") {
-                        _ = store.createQuickNote()
-                        edge.enableKeyFocusForTyping()
-                    }
-                }
-                .padding(.horizontal, 12)
-            }
-            .padding(.bottom, 8)
-
-            // Gentle Accessibility permission pill ONLY if missing (never blocks the app!)
+            // Gentle floating Accessibility Pill ONLY if missing
             if !PasteController.hasAccessibilityPermission {
                 HStack(spacing: 8) {
                     Image(systemName: "hand.tap.fill")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.orange)
-                    Text("Enable Accessibility for 1-click auto-paste & wiggle")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
+                    Text("Enable Accessibility for 1-click paste & wiggle")
+                        .font(.system(size: 11.5, weight: .medium))
                         .lineLimit(1)
                     Spacer()
                     Button("Grant") {
                         PasteController.requestAccessibilityPrompt()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.mini)
+                    .buttonStyle(TuckPressButtonStyle())
+                    .font(.system(size: 11, weight: .bold))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .foregroundStyle(.white)
+                    .glassEffect(.regular.tint(Color.orange.opacity(0.80)).interactive(), in: Capsule())
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.orange.opacity(0.11)))
                 .padding(.horizontal, 12)
-                .padding(.bottom, 7)
+                .padding(.vertical, 8)
+                .glassEffect(prefs.glassTheme.cardGlass, in: Capsule())
+                .overlay(Capsule().stroke(Color.orange.opacity(0.32), lineWidth: 0.8))
+                .padding(.horizontal, 10)
             }
 
-            // 3. Search Bar (Searches text + Apple Vision OCR inside screenshots!)
-            HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                TextField("Search clips & screenshot text…", text: $store.searchText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
-                    .onTapGesture {
-                        edge.isSearchFocused = true
-                        edge.enableKeyFocusForTyping()
-                    }
-                if !store.searchText.isEmpty {
-                    Button {
-                        store.searchText = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .stroke(Color.primary.opacity(0.08), lineWidth: 0.75)
-                    )
-            )
-            .padding(.horizontal, 12)
-            .padding(.bottom, 7)
-
-            // 4. Filter Lens Chips
+            // 2. Weightless Floating Filter Capsules with Liquid Sliding Active Pill
             ScrollView(.horizontal, showsIndicators: false) {
                 GlassEffectContainer(spacing: 5) {
                     HStack(spacing: 5) {
                         ForEach(FilterLens.allCases) { lens in
                             let selected = store.activeLens == lens
                             Button {
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.92)) {
+                                TuckHaptics.tap(.alignment)
+                                withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
                                     store.activeLens = lens
                                 }
                             } label: {
                                 Text(lens.rawValue)
-                                    .font(.system(size: 11, weight: selected ? .semibold : .medium))
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 4.5)
-                                    .foregroundStyle(selected ? Color.accentColor : .secondary)
+                                    .font(.system(size: 11.5, weight: selected ? .bold : .medium))
+                                    .padding(.horizontal, 11.5)
+                                    .padding(.vertical, 5.5)
+                                    .foregroundStyle(selected ? Color.white : Color.secondary)
                             }
                             .buttonStyle(TuckPressButtonStyle())
-                            .background(
-                                Capsule()
-                                    .fill(selected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.04))
+                            .glassEffect(
+                                selected ? .regular.tint(Color.accentColor.opacity(0.68)).interactive() : prefs.glassTheme.chromeGlass,
+                                in: Capsule()
                             )
+                            .glassEffectID(selected ? "activeLens" : "lens-\(lens.rawValue)", in: cmdNS)
                         }
                     }
                     .padding(.horizontal, 12)
+                    .padding(.vertical, 2)
                 }
             }
-            .padding(.bottom, 6)
 
-            // Live status toast banner if active
+            // Live status pill (floating cleanly when active)
             if let status = store.statusBanner {
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 11))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(Color.accentColor)
                     Text(status)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .lineLimit(1)
-                    Spacer()
+                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.accentColor.opacity(0.12)))
                 .padding(.horizontal, 12)
-                .padding(.bottom, 6)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .padding(.vertical, 7)
+                .glassEffect(.regular.tint(Color.accentColor.opacity(0.22)), in: Capsule())
+                .padding(.horizontal, 10)
+                .transition(.scale(scale: 0.94).combined(with: .opacity))
             }
 
-            Divider().opacity(0.18)
-
-            // 5. Living Desk Content (Pinned Staples + Live Stack)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
+            // 3. Detached Floating Liquid Glass Clip Artifacts (Real Desktop Refracting Between Every Tile!)
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: 10) {
                     let pinned = store.pinnedItems
                     let live = store.liveItems
 
                     if !pinned.isEmpty {
-                        SectionHeaderRow(title: "Pinned Staples", count: pinned.count, symbol: "pin.fill")
+                        HStack(spacing: 5) {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                            Text("Pinned")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 6)
+
                         ForEach(Array(pinned.enumerated()), id: \.element.id) { idx, item in
-                            ClipCardView(item: item, shortcutIndex: idx < 9 ? idx + 1 : nil)
+                            SpatialArtifactCard(item: item, shortcutIndex: idx < 9 ? idx + 1 : nil)
+                                .staggeredEntrance(index: idx, appeared: appeared, instant: edge.lastTransitionWasKeyboard || reduceMotion)
                         }
                     }
 
                     if !live.isEmpty {
-                        SectionHeaderRow(title: "Live Desk", count: live.count, symbol: "clock")
-                            .padding(.top, pinned.isEmpty ? 0 : 4)
                         let offset = pinned.count
                         ForEach(Array(live.enumerated()), id: \.element.id) { idx, item in
                             let num = offset + idx + 1
-                            ClipCardView(item: item, shortcutIndex: num <= 9 ? num : nil)
+                            SpatialArtifactCard(item: item, shortcutIndex: num <= 9 ? num : nil)
+                                .staggeredEntrance(index: offset + idx, appeared: appeared, instant: edge.lastTransitionWasKeyboard || reduceMotion)
                         }
                     }
 
                     if pinned.isEmpty && live.isEmpty {
-                        EmptyDeskPlaceholder(hasSearch: !store.searchText.isEmpty)
+                        EmptySpatialPlaceholder(hasSearch: !store.searchText.isEmpty)
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 10)
+                .padding(.top, 2)
+                .padding(.bottom, 14)
             }
 
-            // 6. Deal & Merge Multi-Copy Queue Tray (visible whenever items are queued!)
+            // 4. Floating Deal & Merge Queue Capsule (Materializes Only When Queued!)
             if !store.queueIDs.isEmpty {
-                Divider().opacity(0.22)
-                QueueTrayView()
+                FloatingQueueCapsule()
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 8)
+                    .transition(.scale(scale: 0.94, anchor: .bottom).combined(with: .opacity))
             }
         }
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(edge.isDropTargeted ? Color.accentColor : Color.clear, lineWidth: 2.5)
-                .padding(1)
-        )
+        .onAppear {
+            if edge.lastTransitionWasKeyboard || reduceMotion {
+                appeared = true
+            } else {
+                appeared = false
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
+                    appeared = true
+                }
+            }
+        }
+        .onChange(of: edge.revealToken) { _, _ in
+            guard !edge.lastTransitionWasKeyboard && !reduceMotion else {
+                appeared = true
+                return
+            }
+            appeared = false
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
+                appeared = true
+            }
+        }
+    }
+
+    // MARK: - Dynamic-Island Morphing Optical Command Capsule
+
+    private var morphingCommandCapsule: some View {
+        GlassEffectContainer(spacing: 7) {
+            HStack(spacing: 6) {
+                if edge.isSearchExpanded {
+                    // Morphed Wide Liquid Glass Search Lens
+                    HStack(spacing: 7) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                        TextField("Search clips & screenshot OCR…", text: $store.searchText)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 13))
+                            .onTapGesture {
+                                edge.isSearchFocused = true
+                                edge.enableKeyFocusForTyping()
+                            }
+                        Button {
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                                store.searchText = ""
+                                edge.isSearchExpanded = false
+                                edge.isSearchFocused = false
+                            }
+                            edge.releaseKeyFocus()
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 9)
+                    .glassEffect(prefs.glassTheme.chromeGlass, in: Capsule())
+                    .glassEffectID("morphSurface", in: morphNS)
+                    .glassEffectTransition(.matchedGeometry)
+                    .overlay(Capsule().stroke(Color.white.opacity(prefs.glassTheme.rimOpacity), lineWidth: 0.8))
+                } else {
+                    // Main Sculpted Optical Capsule
+                    HStack(spacing: 6) {
+                        Image(systemName: "paperclip")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Color.accentColor)
+                        Text("Tuck Me")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .tracking(-0.2)
+                        if prefs.isPaused {
+                            Circle().fill(Color.orange).frame(width: 6, height: 6)
+                        }
+                    }
+                    .padding(.leading, 13)
+                    .padding(.trailing, 11)
+                    .padding(.vertical, 9)
+                    .glassEffect(prefs.glassTheme.chromeGlass, in: Capsule())
+                    .glassEffectID("morphSurface", in: morphNS)
+                    .overlay(Capsule().stroke(Color.white.opacity(prefs.glassTheme.rimOpacity), lineWidth: 0.8))
+
+                    // Unified Capture Viewfinder Pill (Tap for ⇧⌘4 Viewfinder, Chevron morphs Capture Instruments!)
+                    HStack(spacing: 0) {
+                        Button {
+                            CaptureEngine.shared.openUnifiedViewfinder(immediateScrollOnRelease: false)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: capture.isCapturingScroll ? "record.circle" : "viewfinder")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(capture.isCapturingScroll ? Color.green : .primary)
+                                Text(prefs.takeOverShiftCmd4 ? "⇧⌘4" : "Shot")
+                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.leading, 10)
+                            .padding(.trailing, 6)
+                            .padding(.vertical, 8.5)
+                        }
+                        .buttonStyle(TuckPressButtonStyle())
+                        .help("Unified Viewfinder: Snap, Scroll, OCR, or Markup")
+
+                        Button {
+                            TuckHaptics.tap(.alignment)
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                                edge.isCaptureBarExpanded.toggle()
+                            }
+                        } label: {
+                            Image(systemName: edge.isCaptureBarExpanded ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(.secondary)
+                                .padding(.trailing, 9)
+                                .padding(.leading, 2)
+                                .padding(.vertical, 8.5)
+                        }
+                        .buttonStyle(.plain)
+                        .help("All Capture Instruments")
+                    }
+                    .glassEffect(prefs.glassTheme.chromeGlass, in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(prefs.glassTheme.rimOpacity), lineWidth: 0.8))
+
+                    Spacer(minLength: 0)
+
+                    // Quick Note Orb
+                    CircleGlassOrb(symbol: "plus", help: "New Quick Note") {
+                        TuckHaptics.tap(.alignment)
+                        _ = store.createQuickNote()
+                        edge.enableKeyFocusForTyping()
+                    }
+
+                    // Search Lens Orb (morphs capsule!)
+                    CircleGlassOrb(symbol: "magnifyingglass", help: "Search Clips & OCR (/)") {
+                        TuckHaptics.tap(.alignment)
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                            edge.isSearchExpanded = true
+                            edge.isSearchFocused = true
+                        }
+                        edge.enableKeyFocusForTyping()
+                    }
+
+                    // Pin Open Orb
+                    CircleGlassOrb(symbol: prefs.isDeskPinnedOpen ? "pin.fill" : "pin", active: prefs.isDeskPinnedOpen, help: prefs.isDeskPinnedOpen ? "Unpin Deck" : "Pin Deck Open") {
+                        edge.togglePinDeskOpen()
+                    }
+
+                    // Settings & Themes Orb
+                    CircleGlassOrb(symbol: "slider.horizontal.3", active: edge.isSettingsPresented, help: "Themes, ⇧⌘4 & Preferences") {
+                        TuckHaptics.tap(.alignment)
+                        edge.isSettingsPresented.toggle()
+                    }
+                    .popover(isPresented: $edge.isSettingsPresented, arrowEdge: prefs.edgeSide == .right ? .leading : .trailing) {
+                        TuckSettingsView()
+                    }
+                }
+            }
+        }
+    }
+
+    private var captureInstrumentsRibbon: some View {
+        GlassEffectContainer(spacing: 6) {
+            HStack(spacing: 6) {
+                SpatialChip(title: "Region", symbol: "viewfinder") {
+                    edge.isCaptureBarExpanded = false
+                    CaptureEngine.shared.openUnifiedViewfinder(immediateScrollOnRelease: false)
+                }
+                SpatialChip(title: "Scroll", symbol: "arrow.up.and.down.text.horizontal", active: capture.isCapturingScroll) {
+                    edge.isCaptureBarExpanded = false
+                    CaptureEngine.shared.startScrollingCapture()
+                }
+                SpatialChip(title: "Window", symbol: "macwindow") {
+                    edge.isCaptureBarExpanded = false
+                    CaptureEngine.shared.captureWindow()
+                }
+                SpatialChip(title: "OCR", symbol: "text.viewfinder") {
+                    edge.isCaptureBarExpanded = false
+                    CaptureEngine.shared.captureOCRText()
+                }
+                SpatialChip(title: "Color", symbol: "eyedropper") {
+                    edge.isCaptureBarExpanded = false
+                    CaptureEngine.shared.captureColor()
+                }
+            }
+            .padding(.vertical, 2)
+        }
     }
 }
 
-private struct CaptureBarButton: View {
-    let title: String
+private struct CircleGlassOrb: View {
+    @ObservedObject var prefs = TuckPrefs.shared
     let symbol: String
     var active: Bool = false
+    let help: String
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: symbol)
-                    .font(.system(size: 13, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 9.5, weight: .medium))
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .foregroundStyle(active ? Color.red : .primary)
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(active ? Color.accentColor : .primary)
+                .frame(width: 32, height: 32)
         }
         .buttonStyle(TuckPressButtonStyle())
-        .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .glassEffect(
+            active ? .regular.tint(Color.accentColor.opacity(0.24)).interactive() : prefs.glassTheme.chromeGlass,
+            in: Circle()
+        )
+        .overlay(Circle().stroke(Color.white.opacity(prefs.glassTheme.rimOpacity), lineWidth: 0.75))
+        .help(help)
     }
 }
 
-private struct SectionHeaderRow: View {
-    let title: String
-    let count: Int
-    let symbol: String
+// MARK: - Artifact-Specific Floating Liquid Glass Cards (Zero Cloned Boxes!)
 
-    var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: symbol)
-                .font(.system(size: 9.5, weight: .bold))
-                .foregroundStyle(.secondary)
-            Text(title.uppercased())
-                .font(.system(size: 10, weight: .bold))
-                .tracking(0.6)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text("\(count)")
-                .font(.system(size: 10, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(.tertiary)
-        }
-        .padding(.horizontal, 4)
-        .padding(.top, 2)
-    }
-}
-
-private struct EmptyDeskPlaceholder: View {
-    let hasSearch: Bool
-
-    var body: some View {
-        VStack(spacing: 8) {
-            Image(systemName: hasSearch ? "magnifyingglass" : "sparkles.rectangle.stack")
-                .font(.system(size: 26, weight: .light))
-                .foregroundStyle(.tertiary)
-            Text(hasSearch ? "No matching clips" : "Your Living Desk is ready")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.secondary)
-            Text(hasSearch ? "Try another word — screenshot OCR is searchable too." : "Copy anything with ⌘C, wiggle over a selection, drag files here, or tap + Note.")
-                .font(.system(size: 11.5))
-                .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 44)
-    }
-}
-
-// MARK: - Rich Living Desk Clip Card (1-Click Paste, Native Drag-Out, Inline Edit, Context Menu)
-
-private struct ClipCardView: View {
+private struct SpatialArtifactCard: View {
     let item: ClipItem
     let shortcutIndex: Int?
 
     @ObservedObject var store = ClipStore.shared
     @ObservedObject var edge = EdgePanelController.shared
+    @ObservedObject var prefs = TuckPrefs.shared
     @State private var isHovered = false
+    @State private var pastePulse = false
     @State private var draftText = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var queuePosition: Int? {
         store.queueIDs.firstIndex(of: item.id).map { $0 + 1 }
@@ -552,168 +653,66 @@ private struct ClipCardView: View {
         store.editingID == item.id
     }
 
+    private var cardGlassStyle: Glass {
+        if item.isSecret {
+            return .regular.tint(Color.orange.opacity(0.20)).interactive()
+        }
+        if item.kind == .color, let hex = item.colorHex {
+            // Optical Color Jewel — the entire card glass glows with the picked swatch!
+            return .clear.tint(Color(hex: hex).opacity(0.46)).interactive()
+        }
+        if item.kind == .code {
+            return .regular.tint(Color(red: 0.05, green: 0.07, blue: 0.12).opacity(prefs.glassTheme == .airy ? 0.56 : 0.74)).interactive()
+        }
+        return prefs.glassTheme.cardGlass
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            // Card Meta Header
-            HStack(spacing: 6) {
-                if let icon = store.iconForBundle(item.sourceBundleID) {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .frame(width: 14, height: 14)
-                } else {
-                    Image(systemName: item.kind.symbol)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
-                }
-
-                Text(item.isSecret ? "Protected Secret" : (item.sourceAppName ?? item.kind.label))
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(item.isSecret ? .orange : .secondary)
-                    .lineLimit(1)
-
-                if item.kind == .note {
-                    Text("NOTE")
-                        .font(.system(size: 9, weight: .bold))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(Color.accentColor.opacity(0.16)))
-                        .foregroundStyle(Color.accentColor)
-                }
-
-                if item.isSecret, let rem = item.secretSecondsRemaining {
-                    Text("Shreds \(rem)s")
-                        .font(.system(size: 10, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(.orange)
-                }
-
-                Spacer(minLength: 4)
-
-                if let q = queuePosition {
-                    Text("#\(q)")
-                        .font(.system(size: 10, weight: .bold))
-                        .monospacedDigit()
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(Color.accentColor))
-                        .foregroundStyle(.white)
-                }
-
-                if let num = shortcutIndex, !isHovered {
-                    Text("\(num)")
-                        .font(.system(size: 10, weight: .medium, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(.tertiary)
-                        .padding(.horizontal, 4.5)
-                        .padding(.vertical, 1)
-                        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.primary.opacity(0.06)))
-                }
-
-                Text(item.relativeTime)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.tertiary)
-            }
-
-            // Card Main Content OR Inline Note/Text Editor
+        VStack(alignment: .leading, spacing: 0) {
             if isEditing {
-                inlineEditor
+                inlineEditorBody
             } else {
-                cardPreviewContent
+                switch item.kind {
+                case .image:
+                    fullBleedImagePlate
+                case .color:
+                    colorJewelTile
+                case .code:
+                    codeObsidianSlab
+                default:
+                    editorialArtifactTile
+                }
             }
 
-            // Subtle Hover Quick Action Bar
+            // Smoothly expanding floating action row on hover
             if isHovered && !isEditing {
-                HStack(spacing: 5) {
-                    if !item.isSecret {
-                        MiniCardButton(symbol: item.isPinned ? "pin.fill" : "pin", help: item.isPinned ? "Unpin" : "Pin to Staples", active: item.isPinned) {
-                            store.togglePin(id: item.id)
-                        }
-                        MiniCardButton(symbol: queuePosition != nil ? "rectangle.stack.fill" : "rectangle.stack.badge.plus", help: "Add/Remove from Deal Queue", active: queuePosition != nil) {
-                            store.toggleQueue(id: item.id)
-                        }
-                    }
-
-                    if item.kind == .image {
-                        MiniCardButton(symbol: "pencil.tip.crop.circle", help: "Markup / Redact / Crop") {
-                            MarkupWindowController.shared.open(for: item)
-                        }
-                        if let ocr = item.ocrText, !ocr.isEmpty {
-                            MiniCardButton(symbol: "text.viewfinder", help: "Paste Extracted OCR Text") {
-                                PasteController.shared.pasteString(ocr, label: "OCR text")
-                            }
-                        }
-                    } else if item.kind == .link, let raw = item.text {
-                        if let clean = SmartTransforms.cleanURL(raw) {
-                            MiniCardButton(symbol: "sparkles", help: "Paste Clean URL (no trackers)") {
-                                PasteController.shared.pasteString(clean, label: "Cleaned URL")
-                            }
-                        }
-                        MiniCardButton(symbol: "arrow.up.right.square", help: "Open URL") {
-                            if let u = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                                NSWorkspace.shared.open(u)
-                            }
-                        }
-                    } else if item.kind == .file, let first = item.fileURLs.first {
-                        MiniCardButton(symbol: "folder", help: "Reveal in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([first])
-                        }
-                    } else if item.kind == .color, let hex = item.colorHex {
-                        if let rgb = SmartTransforms.rgbString(from: hex) {
-                            MiniCardButton(symbol: "paintpalette", help: "Paste \(rgb)") {
-                                PasteController.shared.pasteString(rgb, label: rgb)
-                            }
-                        }
-                    } else if !item.isSecret {
-                        MiniCardButton(symbol: "pencil", help: "Edit Inline") {
-                            draftText = item.text ?? ""
-                            store.editingID = item.id
-                            edge.enableKeyFocusForTyping()
-                        }
-                        if item.kind == .code, let raw = item.text, let pretty = SmartTransforms.prettyJSON(raw) {
-                            MiniCardButton(symbol: "curlybraces", help: "Paste Pretty JSON") {
-                                PasteController.shared.pasteString(pretty, label: "Pretty JSON")
-                            }
-                        }
-                        MiniCardButton(symbol: "textformat", help: "Paste Plain Text") {
-                            PasteController.shared.pasteItem(item, plainTextOnly: true)
-                        }
-                    }
-
-                    Spacer()
-
-                    MiniCardButton(symbol: "trash", help: "Delete Clip", destructive: true) {
-                        withAnimation(.easeOut(duration: 0.16)) {
-                            store.delete(id: item.id)
-                        }
-                    }
-                }
-                .padding(.top, 2)
-                .transition(.opacity)
+                hoverActionStrip
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                    .padding(.top, item.kind == .image ? 8 : 2)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
-        .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(isHovered ? Color.primary.opacity(0.085) : Color.primary.opacity(0.045))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(
-                            queuePosition != nil ? Color.accentColor.opacity(0.6) :
-                            (item.isPinned ? Color.accentColor.opacity(0.24) : Color.primary.opacity(0.075)),
-                            lineWidth: queuePosition != nil ? 1.4 : 0.75
-                        )
-                )
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .glassEffect(cardGlassStyle, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(cardOpticalRim)
+        .shadow(color: .black.opacity(isHovered ? 0.24 : 0.14), radius: isHovered ? 18 : 10, y: isHovered ? 8 : 4)
+        .scaleEffect(pastePulse ? 0.965 : (isHovered && !reduceMotion ? 1.012 : 1.0))
+        .animation(.spring(response: 0.26, dampingFraction: 0.82), value: isHovered)
+        .animation(.easeOut(duration: 0.12), value: pastePulse)
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.12)) {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                 isHovered = hovering
             }
         }
         .onTapGesture {
             guard !isEditing else { return }
-            PasteController.shared.pasteItem(item)
+            TuckHaptics.tap(.generic)
+            pastePulse = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) {
+                pastePulse = false
+                PasteController.shared.pasteItem(item)
+            }
         }
         .onDrag {
             dragProvider(for: item)
@@ -724,126 +723,428 @@ private struct ClipCardView: View {
     }
 
     @ViewBuilder
-    private var cardPreviewContent: some View {
-        switch item.kind {
-        case .image:
-            VStack(alignment: .leading, spacing: 5) {
-                if let url = item.imageURL, let img = NSImage(contentsOf: url) {
-                    Image(nsImage: img)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: .infinity, maxHeight: 132)
-                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                }
-                if item.ocrWordCount > 0 {
-                    HStack(spacing: 4) {
-                        Image(systemName: "text.viewfinder")
-                            .font(.system(size: 10))
-                            .foregroundStyle(Color.accentColor)
-                        Text("OCR: \(item.ocrWordCount) words · \(item.ocrText?.replacingOccurrences(of: "\n", with: " ") ?? "")")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-            }
-
-        case .color:
-            let hex = item.colorHex ?? "#007AFF"
-            HStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(hex: hex))
-                    .frame(width: 36, height: 36)
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color.primary.opacity(0.18), lineWidth: 0.75))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(hex)
-                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                    if let rgb = SmartTransforms.rgbString(from: hex) {
-                        Text(rgb)
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-
-        case .file:
-            HStack(spacing: 8) {
-                if let first = item.fileURLs.first {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: first.path))
-                        .resizable()
-                        .frame(width: 28, height: 28)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .lineLimit(1)
-                    if let firstPath = item.filePaths.first {
-                        Text(URL(fileURLWithPath: firstPath).deletingLastPathComponent().path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-            }
-
-        case .link:
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .lineLimit(1)
-                Text(item.text ?? "")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-
-        case .code:
-            Text(item.displayPreviewText)
-                .font(.system(size: 11.2, design: .monospaced))
-                .foregroundStyle(.primary)
-                .lineLimit(4)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(7)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
-
-        case .text, .note:
-            Text(item.displayPreviewText)
-                .font(.system(size: 12.5))
-                .foregroundStyle(item.isSecret ? .orange : .primary)
-                .lineLimit(4)
-                .frame(maxWidth: .infinity, alignment: .leading)
+    private var cardOpticalRim: some View {
+        let lw: CGFloat = queuePosition != nil ? 1.6 : (isHovered ? 1.25 : 0.9)
+        if prefs.glassTheme == .obsidian && queuePosition == nil && !item.isSecret && item.kind != .color {
+            // Signature Obsidian Prismatic Specular Rim (cyan -> indigo -> lavender -> sapphire)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(
+                    AngularGradient(
+                        colors: [
+                            Color.cyan.opacity(isHovered ? 0.85 : 0.52),
+                            Color.indigo.opacity(isHovered ? 0.65 : 0.32),
+                            Color.purple.opacity(isHovered ? 0.58 : 0.26),
+                            Color.white.opacity(isHovered ? 0.60 : 0.28),
+                            Color.cyan.opacity(isHovered ? 0.85 : 0.52)
+                        ],
+                        center: .center
+                    ),
+                    lineWidth: lw
+                )
+        } else {
+            // Ultra-Airy Fresnel Crystal Specular Rim (bright top-left catchlight fading softly to bottom-right)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: [
+                            rimTopColor,
+                            prefs.glassTheme == .airy ? Color.cyan.opacity(isHovered ? 0.34 : 0.18) : Color.white.opacity(0.14),
+                            Color.white.opacity(isHovered ? 0.16 : 0.06)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: lw
+                )
         }
     }
 
-    private var inlineEditor: some View {
-        VStack(alignment: .trailing, spacing: 6) {
-            TextEditor(text: $draftText)
-                .font(.system(size: 12.5))
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .frame(minHeight: 74, maxHeight: 150)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
-                .onAppear {
-                    draftText = item.text ?? ""
+    private var rimTopColor: Color {
+        if queuePosition != nil { return Color.accentColor.opacity(0.92) }
+        if item.isSecret { return Color.orange.opacity(0.75) }
+        if item.kind == .color, let hex = item.colorHex { return Color(hex: hex).opacity(0.90) }
+        if item.isPinned { return Color.accentColor.opacity(0.55) }
+        return Color.white.opacity(prefs.glassTheme == .airy ? (isHovered ? 0.78 : 0.56) : (isHovered ? 0.50 : 0.30))
+    }
+
+    // 1. Full-Bleed Photographic Plate (Always Edge-to-Edge, Top-Anchored for Tall Scrolling Captures!)
+    private var fullBleedImagePlate: some View {
+        ZStack(alignment: .bottomLeading) {
+            if let url = item.imageURL, let img = NSImage(contentsOf: url) {
+                let isTallScroll = img.size.height > img.size.width * 1.65
+                Color.clear
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 152)
+                    .overlay(alignment: isTallScroll ? .top : .center) {
+                        Image(nsImage: img)
+                            .resizable()
+                            .scaledToFill()
+                    }
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        LinearGradient(
+                            colors: [.clear, .clear, Color.black.opacity(0.32)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    )
+                    .padding(4)
+
+                if isTallScroll {
+                    VStack {
+                        HStack {
+                            Spacer()
+                            Label("Scroll · \(Int(img.size.height))px", systemImage: "arrow.up.and.down")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .glassEffect(.regular.tint(Color.black.opacity(0.52)), in: Capsule())
+                        }
+                        Spacer()
+                    }
+                    .padding(10)
                 }
+            }
+
+            // Floating High-Contrast Camera-Grade Glass Badges
+            HStack(spacing: 6) {
+                if let q = queuePosition {
+                    queuePill(q)
+                }
+                if item.ocrWordCount > 0 {
+                    Button {
+                        if let ocr = item.ocrText { PasteController.shared.pasteString(ocr, label: "OCR text") }
+                    } label: {
+                        Label("OCR · \(item.ocrWordCount)w", systemImage: "text.viewfinder")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8.5)
+                            .padding(.vertical, 4.5)
+                    }
+                    .buttonStyle(TuckPressButtonStyle())
+                    .glassEffect(.regular.tint(Color.black.opacity(0.52)).interactive(), in: Capsule())
+                }
+                Spacer()
+                Button {
+                    MarkupWindowController.shared.open(for: item)
+                } label: {
+                    Label("Markup", systemImage: "pencil.tip.crop.circle")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8.5)
+                        .padding(.vertical, 4.5)
+                }
+                .buttonStyle(TuckPressButtonStyle())
+                .glassEffect(.regular.tint(Color.black.opacity(0.52)).interactive(), in: Capsule())
+            }
+            .padding(10)
+        }
+    }
+
+    // 2. Optical Color Jewel Tile
+    private var colorJewelTile: some View {
+        let hex = item.colorHex ?? "#38BDF8"
+        return HStack(spacing: 12) {
+            Circle()
+                .fill(Color(hex: hex))
+                .frame(width: 44, height: 44)
+                .overlay(Circle().stroke(Color.white.opacity(0.65), lineWidth: 1.5))
+                .shadow(color: Color(hex: hex).opacity(0.55), radius: 10)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(hex)
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .tracking(-0.4)
+                    .foregroundStyle(.primary)
+                if let rgb = SmartTransforms.rgbString(from: hex) {
+                    Text(rgb)
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer()
+
+            VStack(alignment: .trailing, spacing: 5) {
+                metaRightBadges
+                if let hsl = SmartTransforms.hslString(from: hex) {
+                    Button("HSL") {
+                        PasteController.shared.pasteString(hsl, label: hsl)
+                    }
+                    .buttonStyle(TuckPressButtonStyle())
+                    .font(.system(size: 10, weight: .bold))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .glassEffect(prefs.glassTheme.chromeGlass, in: Capsule())
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
+    }
+
+    // 3. Smoked Obsidian Code Slab
+    private var codeObsidianSlab: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            cardMetaHeader
+            HStack(spacing: 10) {
+                Capsule(style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.cyan, Color.accentColor],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .frame(width: 3)
+
+                Text(item.displayPreviewText)
+                    .font(.system(size: 11.8, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineSpacing(2.5)
+                    .lineLimit(4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+
+    // 4. Editorial Vellum Text / Link / File / Secret Tile
+    private var editorialArtifactTile: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            cardMetaHeader
+
+            if item.isSecret {
+                HStack(spacing: 10) {
+                    // Live radial 60s countdown ring!
+                    let rem = Double(item.secretSecondsRemaining ?? 60)
+                    ZStack {
+                        Circle()
+                            .stroke(Color.orange.opacity(0.24), lineWidth: 3)
+                        Circle()
+                            .trim(from: 0, to: max(0, min(1, rem / 60.0)))
+                            .stroke(Color.orange, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .animation(.linear(duration: 1.0), value: rem)
+                        Text("\(Int(rem))")
+                            .font(.system(size: 10, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(.orange)
+                    }
+                    .frame(width: 30, height: 30)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.displayPreviewText)
+                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.orange)
+                        Text("Auto-shreds cleanly when ring finishes")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else if item.kind == .file {
+                HStack(spacing: 10) {
+                    if let first = item.fileURLs.first {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: first.path))
+                            .resizable()
+                            .frame(width: 32, height: 32)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.title)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .lineLimit(1)
+                        if let firstPath = item.filePaths.first {
+                            Text(URL(fileURLWithPath: firstPath).deletingLastPathComponent().path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+            } else if item.kind == .link {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(item.title)
+                            .font(.system(size: 14, weight: .semibold))
+                            .tracking(-0.15)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        if let raw = item.text, let clean = SmartTransforms.cleanURL(raw) {
+                            Spacer(minLength: 4)
+                            Button {
+                                TuckHaptics.tap(.alignment)
+                                PasteController.shared.pasteString(clean, label: "Clean URL")
+                            } label: {
+                                Label("Clean", systemImage: "sparkles")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .foregroundStyle(Color.green)
+                            }
+                            .buttonStyle(TuckPressButtonStyle())
+                            .glassEffect(.regular.tint(Color.green.opacity(0.18)).interactive(), in: Capsule())
+                        }
+                    }
+                    Text(item.text ?? "")
+                        .font(.system(size: 11.2))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            } else {
+                Text(item.displayPreviewText)
+                    .font(.system(size: 13.5, weight: .regular))
+                    .lineSpacing(2.5)
+                    .foregroundStyle(.primary)
+                    .lineLimit(4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+
+    private var cardMetaHeader: some View {
+        HStack(spacing: 6) {
+            if let icon = store.iconForBundle(item.sourceBundleID) {
+                Image(nsImage: icon)
+                    .resizable()
+                    .frame(width: 14, height: 14)
+            } else {
+                Image(systemName: item.kind.symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+            }
+
+            Text(item.isSecret ? "Secret Shield" : (item.kind == .note ? "Note" : (item.sourceAppName ?? item.kind.label)))
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(item.kind == .code ? Color.white.opacity(0.65) : Color.secondary)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+            metaRightBadges
+        }
+    }
+
+    private var metaRightBadges: some View {
+        HStack(spacing: 6) {
+            if let q = queuePosition {
+                queuePill(q)
+            }
+            if let num = shortcutIndex, !isHovered {
+                Text("\(num)")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(item.kind == .code ? Color.white.opacity(0.52) : Color.secondary.opacity(0.75))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(Color.primary.opacity(0.07)))
+            }
+            Text(item.relativeTime)
+                .font(.system(size: 10.5, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(item.kind == .code ? Color.white.opacity(0.52) : Color.secondary.opacity(0.75))
+        }
+    }
+
+    private func queuePill(_ q: Int) -> some View {
+        Text("#\(q)")
+            .font(.system(size: 10, weight: .bold))
+            .monospacedDigit()
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(Capsule().fill(Color.accentColor))
+            .foregroundStyle(.white)
+    }
+
+    private var hoverActionStrip: some View {
+        GlassEffectContainer(spacing: 5) {
+            HStack(spacing: 5) {
+                if !item.isSecret {
+                    MiniOrbButton(symbol: item.isPinned ? "pin.fill" : "pin", active: item.isPinned, help: item.isPinned ? "Unpin" : "Pin") {
+                        TuckHaptics.tap(.alignment)
+                        store.togglePin(id: item.id)
+                    }
+                    MiniOrbButton(symbol: queuePosition != nil ? "rectangle.stack.fill" : "rectangle.stack.badge.plus", active: queuePosition != nil, help: "Deal/Merge Queue") {
+                        TuckHaptics.tap(.alignment)
+                        store.toggleQueue(id: item.id)
+                    }
+                }
+                if item.kind == .link, let raw = item.text {
+                    MiniOrbButton(symbol: "arrow.up.right.square", help: "Open Link") {
+                        if let u = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)) { NSWorkspace.shared.open(u) }
+                    }
+                } else if item.kind == .file, let first = item.fileURLs.first {
+                    MiniOrbButton(symbol: "folder", help: "Reveal in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([first])
+                    }
+                } else if item.kind == .code, let raw = item.text, let pretty = SmartTransforms.prettyJSON(raw) {
+                    MiniOrbButton(symbol: "curlybraces", help: "Paste Pretty JSON") {
+                        PasteController.shared.pasteString(pretty, label: "Pretty JSON")
+                    }
+                } else if !item.isSecret && item.kind != .image && item.kind != .color {
+                    MiniOrbButton(symbol: "pencil", help: "Edit Inline") {
+                        draftText = item.text ?? ""
+                        store.editingID = item.id
+                        edge.enableKeyFocusForTyping()
+                    }
+                    MiniOrbButton(symbol: "textformat", help: "Paste Plain Text") {
+                        PasteController.shared.pasteItem(item, plainTextOnly: true)
+                    }
+                }
+
+                Spacer()
+
+                MiniOrbButton(symbol: "trash", destructive: true, help: "Delete") {
+                    TuckHaptics.tap(.alignment)
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                        store.delete(id: item.id)
+                    }
+                }
+            }
+        }
+    }
+
+    private var inlineEditorBody: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            TextEditor(text: $draftText)
+                .font(.system(size: 13))
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .frame(minHeight: 82, maxHeight: 164)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.06)))
+                .onAppear { draftText = item.text ?? "" }
+
             HStack(spacing: 6) {
                 Button("Cancel") {
                     store.editingID = nil
                     edge.releaseKeyFocus()
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .buttonStyle(TuckPressButtonStyle())
+                .font(.system(size: 11.5, weight: .medium))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .glassEffect(prefs.glassTheme.chromeGlass, in: Capsule())
 
                 Button("Save") {
+                    TuckHaptics.tap(.generic)
                     store.updateText(id: item.id, newText: draftText)
                     store.editingID = nil
                     edge.releaseKeyFocus()
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.mini)
+                .buttonStyle(TuckPressButtonStyle())
+                .font(.system(size: 11.5, weight: .bold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .foregroundStyle(.white)
+                .glassEffect(.regular.tint(Color.accentColor.opacity(0.85)).interactive(), in: Capsule())
             }
         }
+        .padding(12)
     }
 
     @ViewBuilder
@@ -852,14 +1153,14 @@ private struct ClipCardView: View {
         if item.kind == .text || item.kind == .code || item.kind == .link || item.kind == .note {
             Button("Paste as Plain Text") { PasteController.shared.pasteItem(item, plainTextOnly: true) }
         }
-        Button("Copy Only (Keep Desk Open)") {
+        Button("Copy Only") {
             PasteController.shared.copyToPasteboard(item)
             store.flashStatus("Copied to clipboard")
         }
         Divider()
         if !item.isSecret {
-            Button(item.isPinned ? "Unpin" : "Pin to Staples") { store.togglePin(id: item.id) }
-            Button(queuePosition != nil ? "Remove from Deal Queue" : "Add to Deal Queue") { store.toggleQueue(id: item.id) }
+            Button(item.isPinned ? "Unpin" : "Pin to Top") { store.togglePin(id: item.id) }
+            Button(queuePosition != nil ? "Remove from Queue" : "Add to Deal Queue") { store.toggleQueue(id: item.id) }
         }
         if item.kind == .image {
             Button("Markup / Redact / Crop…") { MarkupWindowController.shared.open(for: item) }
@@ -869,14 +1170,14 @@ private struct ClipCardView: View {
         }
         if item.kind == .link, let raw = item.text {
             if let clean = SmartTransforms.cleanURL(raw) {
-                Button("Paste Clean URL (Strip Trackers)") { PasteController.shared.pasteString(clean, label: "Clean URL") }
+                Button("Paste Clean URL") { PasteController.shared.pasteString(clean, label: "Clean URL") }
             }
             Button("Open in Browser") {
                 if let u = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)) { NSWorkspace.shared.open(u) }
             }
         }
         if item.kind == .code, let raw = item.text, let pretty = SmartTransforms.prettyJSON(raw) {
-            Button("Paste Pretty-Printed JSON") { PasteController.shared.pasteString(pretty, label: "Pretty JSON") }
+            Button("Paste Pretty JSON") { PasteController.shared.pasteString(pretty, label: "Pretty JSON") }
         }
         if item.kind == .color, let hex = item.colorHex {
             if let rgb = SmartTransforms.rgbString(from: hex) {
@@ -903,13 +1204,9 @@ private struct ClipCardView: View {
     private func dragProvider(for item: ClipItem) -> NSItemProvider {
         switch item.kind {
         case .image:
-            if let url = item.imageURL, let provider = NSItemProvider(contentsOf: url) {
-                return provider
-            }
+            if let url = item.imageURL, let p = NSItemProvider(contentsOf: url) { return p }
         case .file:
-            if let url = item.fileURLs.first, let provider = NSItemProvider(contentsOf: url) {
-                return provider
-            }
+            if let url = item.fileURLs.first, let p = NSItemProvider(contentsOf: url) { return p }
         case .color:
             return NSItemProvider(object: (item.colorHex ?? "") as NSString)
         case .text, .code, .link, .note:
@@ -919,83 +1216,152 @@ private struct ClipCardView: View {
     }
 }
 
-private struct MiniCardButton: View {
+private struct MiniOrbButton: View {
+    @ObservedObject var prefs = TuckPrefs.shared
     let symbol: String
-    let help: String
     var active: Bool = false
     var destructive: Bool = false
+    let help: String
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(destructive ? Color.red.opacity(0.85) : (active ? Color.accentColor : .secondary))
-                .frame(width: 22, height: 22)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(active ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05)))
+                .foregroundStyle(destructive ? Color.red.opacity(0.9) : (active ? Color.accentColor : .primary))
+                .frame(width: 24, height: 24)
         }
         .buttonStyle(TuckPressButtonStyle())
+        .glassEffect(prefs.glassTheme.chromeGlass, in: Circle())
         .help(help)
     }
 }
 
-// MARK: - Multi-Copy Deal & Merge Queue Tray
-
-private struct QueueTrayView: View {
-    @ObservedObject var store = ClipStore.shared
+private struct SpatialChip: View {
+    @ObservedObject var prefs = TuckPrefs.shared
+    let title: String
+    let symbol: String
+    var active: Bool = false
+    let action: () -> Void
 
     var body: some View {
-        VStack(spacing: 7) {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10.5, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .padding(.horizontal, 9.5)
+            .padding(.vertical, 5.5)
+            .foregroundStyle(active ? Color.accentColor : .primary)
+        }
+        .buttonStyle(TuckPressButtonStyle())
+        .glassEffect(
+            active ? .regular.tint(Color.accentColor.opacity(0.24)).interactive() : prefs.glassTheme.chromeGlass,
+            in: Capsule()
+        )
+    }
+}
+
+private struct EmptySpatialPlaceholder: View {
+    @ObservedObject var prefs = TuckPrefs.shared
+    let hasSearch: Bool
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: hasSearch ? "magnifyingglass" : "sparkles")
+                .font(.system(size: 24, weight: .light))
+                .foregroundStyle(.secondary)
+            Text(hasSearch ? "No matching clips" : "Spatial Deck Ready")
+                .font(.system(size: 14, weight: .semibold))
+            Text(hasSearch ? "Screenshot OCR text is searchable too." : "Copy with ⌘C, capture with ⇧⌘4, wiggle over selected text, or drag files right to the edge.")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 12)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 32)
+        .padding(.horizontal, 14)
+        .glassEffect(prefs.glassTheme.cardGlass, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+}
+
+// MARK: - Floating Deal & Merge Queue Capsule
+
+private struct FloatingQueueCapsule: View {
+    @ObservedObject var store = ClipStore.shared
+    @ObservedObject var prefs = TuckPrefs.shared
+
+    var body: some View {
+        VStack(spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "rectangle.stack.fill")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
-                Text("Queue · \(store.queueIDs.count) staged")
-                    .font(.system(size: 11.5, weight: .semibold))
+                Text("\(store.queueIDs.count) staged in Queue")
+                    .font(.system(size: 12, weight: .semibold))
                     .monospacedDigit()
                 Spacer()
                 Button("Clear") {
-                    store.clearQueue()
+                    TuckHaptics.tap(.alignment)
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                        store.clearQueue()
+                    }
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
             }
 
-            HStack(spacing: 7) {
-                Button {
-                    PasteController.shared.dealNextFromQueue()
-                } label: {
-                    Label("Deal Next (#1)", systemImage: "arrow.right.doc.on.clipboard")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+            GlassEffectContainer(spacing: 7) {
+                HStack(spacing: 7) {
+                    Button {
+                        TuckHaptics.tap(.generic)
+                        PasteController.shared.dealNextFromQueue()
+                    } label: {
+                        Label("Deal Next (#1)", systemImage: "arrow.right.doc.on.clipboard")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .foregroundStyle(.white)
+                    }
+                    .buttonStyle(TuckPressButtonStyle())
+                    .glassEffect(.regular.tint(Color.accentColor.opacity(0.84)).interactive(), in: Capsule())
 
-                Button {
-                    PasteController.shared.mergeAndPasteQueue()
-                } label: {
-                    Label("Merge All", systemImage: "text.append")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
+                    Button {
+                        TuckHaptics.tap(.generic)
+                        PasteController.shared.mergeAndPasteQueue()
+                    } label: {
+                        Label("Merge All", systemImage: "text.append")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                    }
+                    .buttonStyle(TuckPressButtonStyle())
+                    .glassEffect(prefs.glassTheme.chromeGlass, in: Capsule())
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(12)
+        .glassEffect(prefs.glassTheme.cardGlass, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(Color.accentColor.opacity(0.36), lineWidth: 0.9)
+        )
+        .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
     }
 }
 
-// MARK: - FilePane-Style Cursor Wiggle Pill View
+// MARK: - FilePane-Style Liquid Glass Cursor Wiggle Pill
 
 struct WigglePillView: View {
     @ObservedObject var edge = EdgePanelController.shared
     @ObservedObject var store = ClipStore.shared
+    @ObservedObject var prefs = TuckPrefs.shared
     @State private var dropActive = false
 
     var body: some View {
@@ -1005,28 +1371,30 @@ struct WigglePillView: View {
                 EmptyView()
 
             case .dragDrop:
-                HStack(spacing: 10) {
+                HStack(spacing: 11) {
                     Image(systemName: dropActive ? "arrow.down.circle.fill" : "tray.and.arrow.down.fill")
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(Color.accentColor)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Drop to Tuck Me")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text("Release here or on the edge")
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 13.5, weight: .semibold))
+                        Text("Release here or flick right")
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
                 }
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
+                .glassEffect(prefs.glassTheme.cardGlass, in: Capsule())
                 .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(dropActive ? Color.accentColor : Color.accentColor.opacity(0.35), lineWidth: dropActive ? 2.5 : 1)
-                        .padding(1)
+                    Capsule()
+                        .stroke(dropActive ? Color.accentColor : Color.white.opacity(prefs.glassTheme.rimOpacity + 0.12), lineWidth: dropActive ? 2.2 : 0.9)
                 )
+                .shadow(color: .black.opacity(0.20), radius: 16, y: 6)
                 .onDrop(of: [.fileURL, .image, .png, .utf8PlainText, .url], isTargeted: $dropActive) { providers in
                     let ok = ClipboardWatcher.shared.ingestDroppedProviders(providers, triggerPeek: false)
                     if ok {
+                        TuckHaptics.tap(.generic)
                         store.flashStatus("Tucked via Wiggle Drop")
                         edge.hideWigglePill()
                         edge.showDesk(animated: true)
@@ -1041,12 +1409,10 @@ struct WigglePillView: View {
                             .font(.system(size: 11.5, weight: .bold))
                             .foregroundStyle(Color.accentColor)
                         Text(item.displayPreviewText.replacingOccurrences(of: "\n", with: " "))
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: 12.5, weight: .medium))
                             .lineLimit(1)
                         Spacer()
-                        Button {
-                            edge.hideWigglePill()
-                        } label: {
+                        Button { edge.hideWigglePill() } label: {
                             Image(systemName: "xmark")
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(.secondary)
@@ -1056,61 +1422,67 @@ struct WigglePillView: View {
 
                     GlassEffectContainer(spacing: 5) {
                         HStack(spacing: 5) {
-                            WiggleChip(title: item.isPinned ? "Pinned" : "Pin", symbol: item.isPinned ? "pin.fill" : "pin") {
+                            SpatialChip(title: item.isPinned ? "Pinned" : "Pin", symbol: item.isPinned ? "pin.fill" : "pin", active: item.isPinned) {
+                                TuckHaptics.tap(.alignment)
                                 store.togglePin(id: item.id)
                                 edge.hideWigglePill()
                             }
 
                             if item.kind == .image {
-                                WiggleChip(title: "Markup", symbol: "pencil.tip.crop.circle") {
+                                SpatialChip(title: "Markup", symbol: "pencil.tip.crop.circle") {
                                     edge.hideWigglePill()
                                     MarkupWindowController.shared.open(for: item)
                                 }
                             } else if item.kind == .link, let raw = item.text, let clean = SmartTransforms.cleanURL(raw) {
-                                WiggleChip(title: "Clean URL", symbol: "sparkles") {
+                                SpatialChip(title: "Clean URL", symbol: "sparkles") {
                                     PasteController.shared.pasteString(clean, label: "Clean URL")
                                 }
                             } else if item.kind == .code, let raw = item.text, let pretty = SmartTransforms.prettyJSON(raw) {
-                                WiggleChip(title: "Pretty JSON", symbol: "curlybraces") {
+                                SpatialChip(title: "Pretty JSON", symbol: "curlybraces") {
                                     PasteController.shared.pasteString(pretty, label: "Pretty JSON")
                                 }
                             } else {
-                                WiggleChip(title: "Plain", symbol: "textformat") {
+                                SpatialChip(title: "Plain", symbol: "textformat") {
                                     PasteController.shared.pasteItem(item, plainTextOnly: true)
                                 }
                             }
 
-                            WiggleChip(title: "Queue", symbol: "rectangle.stack.badge.plus") {
+                            SpatialChip(title: "Queue", symbol: "rectangle.stack.badge.plus") {
+                                TuckHaptics.tap(.alignment)
                                 store.toggleQueue(id: item.id)
                                 store.flashStatus("Added to Deal Queue")
                                 edge.hideWigglePill()
                             }
 
-                            WiggleChip(title: "Share", symbol: "square.and.arrow.up") {
+                            SpatialChip(title: "Share", symbol: "square.and.arrow.up") {
                                 shareItemFromCursor(item)
                             }
 
-                            WiggleChip(title: "Desk", symbol: "sidebar.right") {
+                            SpatialChip(title: "Desk", symbol: "sidebar.right") {
                                 edge.hideWigglePill()
                                 edge.showDesk(animated: true)
                             }
                         }
                     }
                 }
-                .padding(.horizontal, 13)
-                .padding(.vertical, 11)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .glassEffect(prefs.glassTheme.cardGlass, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(Color.white.opacity(prefs.glassTheme.rimOpacity + 0.10), lineWidth: 0.85)
+                )
+                .shadow(color: .black.opacity(0.20), radius: 18, y: 8)
+                .padding(6)
 
             case .quickSummon:
-                VStack(alignment: .leading, spacing: 7) {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Label("Tuck Me Quick Actions", systemImage: "paperclip")
-                            .font(.system(size: 11, weight: .semibold))
+                        Label("Tuck Me", systemImage: "paperclip")
+                            .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button {
-                            edge.hideWigglePill()
-                        } label: {
+                        Button { edge.hideWigglePill() } label: {
                             Image(systemName: "xmark")
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(.secondary)
@@ -1119,34 +1491,40 @@ struct WigglePillView: View {
                     }
                     GlassEffectContainer(spacing: 5) {
                         HStack(spacing: 5) {
-                            WiggleChip(title: "Region", symbol: "viewfinder") {
+                            SpatialChip(title: "Capture", symbol: "viewfinder") {
                                 edge.hideWigglePill()
-                                CaptureEngine.shared.captureRegion()
+                                CaptureEngine.shared.openUnifiedViewfinder(immediateScrollOnRelease: false)
                             }
-                            WiggleChip(title: "Scroll", symbol: "arrow.up.and.down.text.horizontal") {
+                            SpatialChip(title: "Scroll", symbol: "arrow.up.and.down.text.horizontal") {
                                 edge.hideWigglePill()
                                 CaptureEngine.shared.startScrollingCapture()
                             }
-                            WiggleChip(title: "OCR", symbol: "text.viewfinder") {
+                            SpatialChip(title: "OCR", symbol: "text.viewfinder") {
                                 edge.hideWigglePill()
                                 CaptureEngine.shared.captureOCRText()
                             }
-                            WiggleChip(title: "Note", symbol: "plus") {
+                            SpatialChip(title: "Note", symbol: "plus") {
                                 edge.hideWigglePill()
                                 _ = store.createQuickNote()
                                 edge.showDesk(animated: true)
                                 edge.enableKeyFocusForTyping()
                             }
-                            WiggleChip(title: "Desk", symbol: "sidebar.right") {
+                            SpatialChip(title: "Desk", symbol: "sidebar.right") {
                                 edge.hideWigglePill()
                                 edge.showDesk(animated: true)
                             }
                         }
                     }
                 }
-                .padding(.horizontal, 13)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .glassEffect(prefs.glassTheme.cardGlass, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(Color.white.opacity(prefs.glassTheme.rimOpacity + 0.10), lineWidth: 0.85)
+                )
+                .shadow(color: .black.opacity(0.20), radius: 18, y: 8)
+                .padding(6)
             }
         }
         .onHover { hovering in
@@ -1156,13 +1534,9 @@ struct WigglePillView: View {
 
     private func shareItemFromCursor(_ item: ClipItem) {
         var shareObjects: [Any] = []
-        if item.kind == .image, let url = item.imageURL {
-            shareObjects = [url]
-        } else if item.kind == .file {
-            shareObjects = item.fileURLs
-        } else if let text = item.text {
-            shareObjects = [text]
-        }
+        if item.kind == .image, let url = item.imageURL { shareObjects = [url] }
+        else if item.kind == .file { shareObjects = item.fileURLs }
+        else if let text = item.text { shareObjects = [text] }
         guard !shareObjects.isEmpty else { return }
         if let win = NSApp.windows.first(where: { $0 is WiggleCursorPanel }), let v = win.contentView {
             let picker = NSSharingServicePicker(items: shareObjects)
@@ -1171,30 +1545,197 @@ struct WigglePillView: View {
     }
 }
 
-private struct WiggleChip: View {
-    let title: String
-    let symbol: String
-    let action: () -> Void
+// MARK: - First-Run Singularity Setup & Appearance Sheet
+
+struct OnboardingSheetView: View {
+    @ObservedObject var prefs = TuckPrefs.shared
+    @ObservedObject var edge = EdgePanelController.shared
+    let onFinish: () -> Void
+    let onDismiss: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: symbol)
-                    .font(.system(size: 10.5, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 11, weight: .medium))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+        VStack(alignment: .leading, spacing: 18) {
+            // Hero Header + Clean Floating Close Orb (No Misplaced Window Traffic Lights!)
+            HStack(alignment: .top, spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.accentColor, Color.cyan.opacity(0.85)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 52, height: 52)
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                .shadow(color: Color.accentColor.opacity(0.45), radius: 14, y: 4)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Tuck Me")
+                        .font(.system(size: 24, weight: .bold))
+                        .tracking(-0.5)
+                    Text("Your Spatial Liquid Glass Desk & Capture Studio")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(TuckPressButtonStyle())
+                .glassEffect(.regular.interactive(), in: Circle())
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5.5)
+
+            // 1. Live Optical Glass Theme Picker
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Glass Material")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        ForEach(GlassTheme.allCases) { theme in
+                            let selected = prefs.glassTheme == theme
+                            Button {
+                                TuckHaptics.tap(.alignment)
+                                withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+                                    prefs.glassTheme = theme
+                                }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Image(systemName: theme.symbol)
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(selected ? Color.accentColor : .secondary)
+                                    Text(theme.rawValue)
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                    Text(theme.subtitle)
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(3)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
+                                .padding(11)
+                            }
+                            .buttonStyle(TuckPressButtonStyle())
+                            .glassEffect(theme.cardGlass, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(selected ? Color.accentColor : Color.white.opacity(0.22), lineWidth: selected ? 1.8 : 0.8)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Capture Shortcut Takeover Option (Clean & Reversible!)
+            HStack(spacing: 12) {
+                Image(systemName: "viewfinder")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(Color.accentColor.opacity(0.15)))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Take over macOS ⇧⌘4 Capture")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text("Drag any region → instant Snap, Live Scroll Stitch, OCR, or Markup. Reversibly restores stock ⇧⌘4 anytime.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Toggle("", isOn: Binding(
+                    get: { prefs.takeOverShiftCmd4 },
+                    set: { edge.applyShiftCmd4Takeover($0, updateSystemPlist: true) }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+            }
+            .padding(14)
+            .glassEffect(prefs.glassTheme.chromeGlass, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+            // 3. Permissions & Trackpad Haptics Row
+            HStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: PasteController.hasAccessibilityPermission ? "checkmark.seal.fill" : "hand.tap.fill")
+                        .foregroundStyle(PasteController.hasAccessibilityPermission ? Color.green : Color.orange)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Accessibility")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(PasteController.hasAccessibilityPermission ? "Ready for 1-click paste" : "Needed for auto-paste & wiggle")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if !PasteController.hasAccessibilityPermission {
+                        Button("Grant") { PasteController.requestAccessibilityPrompt() }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                    }
+                }
+                .padding(11)
+                .glassEffect(prefs.glassTheme.chromeGlass, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                Toggle(isOn: $prefs.hapticsEnabled) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Haptics")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("Trackpad ticks")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.switch)
+                .padding(11)
+                .frame(width: 170)
+                .glassEffect(prefs.glassTheme.chromeGlass, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+
+            Spacer(minLength: 4)
+
+            HStack {
+                Text("Bump right edge · ⌥V · ⇧⌘4 · Wiggle over selection")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(action: onFinish) {
+                    Label("Start Tucking", systemImage: "arrow.right")
+                        .font(.system(size: 13.5, weight: .bold))
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 9)
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(TuckPressButtonStyle())
+                .glassEffect(.regular.tint(Color.accentColor.opacity(0.88)).interactive(), in: Capsule())
+            }
         }
-        .buttonStyle(TuckPressButtonStyle())
-        .glassEffect(.regular.interactive(), in: Capsule())
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .glassEffect(.regular.tint(Color(nsColor: .windowBackgroundColor).opacity(0.32)), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.55), Color.white.opacity(0.10)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1.0
+                )
+        )
     }
 }
 
-// MARK: - Compact Preferences Popover
+// MARK: - Settings & Optical Appearance Popover
 
 struct TuckSettingsView: View {
     @ObservedObject var prefs = TuckPrefs.shared
@@ -1203,8 +1744,30 @@ struct TuckSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Tuck Me Settings")
-                .font(.system(size: 14, weight: .semibold))
+            HStack {
+                Text("Tuck Me")
+                    .font(.system(size: 14, weight: .semibold))
+                Spacer()
+                Button("Setup Guide") {
+                    edge.isSettingsPresented = false
+                    edge.showOnboarding()
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 11.5))
+            }
+
+            // Glass Material Picker
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Glass Style")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Picker("", selection: $prefs.glassTheme) {
+                    ForEach(GlassTheme.allCases) { t in
+                        Text(t.rawValue).tag(t)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
 
             HStack {
                 Text("Edge Side")
@@ -1222,7 +1785,16 @@ struct TuckSettingsView: View {
                 .frame(width: 132)
             }
 
+            Toggle("Take over macOS ⇧⌘4 Capture", isOn: Binding(
+                get: { prefs.takeOverShiftCmd4 },
+                set: { edge.applyShiftCmd4Takeover($0, updateSystemPlist: true) }
+            ))
+            .font(.system(size: 12))
+
             Toggle("Auto-Peek confirmation on ⌘C", isOn: $prefs.autoPeekOnCopy)
+                .font(.system(size: 12))
+
+            Toggle("Trackpad haptic feedback", isOn: $prefs.hapticsEnabled)
                 .font(.system(size: 12))
 
             Divider()
@@ -1250,14 +1822,11 @@ struct TuckSettingsView: View {
 
             Divider()
 
-            HStack {
-                let mb = Double(store.totalMediaBytes) / (1024 * 1024)
-                Text(String(format: "Retention: %dd · Media: %.1f / %d MB", prefs.retentionDays, mb, prefs.maxMediaMB))
-                    .font(.system(size: 11))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
+            let mb = Double(store.totalMediaBytes) / (1024 * 1024)
+            Text(String(format: "Retention: %dd · Media: %.1f / %d MB", prefs.retentionDays, mb, prefs.maxMediaMB))
+                .font(.system(size: 11))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
 
             HStack(spacing: 8) {
                 Button(PasteController.hasAccessibilityPermission ? "Accessibility ✓" : "Grant Accessibility") {
@@ -1276,19 +1845,43 @@ struct TuckSettingsView: View {
             }
         }
         .padding(14)
-        .frame(width: 296)
+        .frame(width: 308)
     }
 }
 
-// MARK: - Emil Kowalski Tactile Press Button Style (scale 0.97)
+// MARK: - Staggered Spring Choreography & Tactile Press Style
+
+private struct StaggeredEntranceModifier: ViewModifier {
+    let index: Int
+    let appeared: Bool
+    let instant: Bool
+
+    func body(content: Content) -> some View {
+        let delay = instant ? 0 : Double(min(index, 8)) * 0.032
+        content
+            .opacity(instant || appeared ? 1 : 0)
+            .offset(x: instant || appeared ? 0 : 26)
+            .scaleEffect(instant || appeared ? 1.0 : 0.95, anchor: .trailing)
+            .animation(
+                instant ? nil : .spring(response: 0.38, dampingFraction: 0.84).delay(delay),
+                value: appeared
+            )
+    }
+}
+
+private extension View {
+    func staggeredEntrance(index: Int, appeared: Bool, instant: Bool) -> some View {
+        modifier(StaggeredEntranceModifier(index: index, appeared: appeared, instant: instant))
+    }
+}
 
 struct TuckPressButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1.0)
-            .opacity(configuration.isPressed ? 0.85 : 1.0)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.965 : 1.0)
+            .opacity(configuration.isPressed ? 0.86 : 1.0)
             .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
     }
 }
