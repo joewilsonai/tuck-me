@@ -1,0 +1,65 @@
+name: TuckMe
+options:
+  bundleIdPrefix: com.joewilson
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    MACOSX_DEPLOYMENT_TARGET: "26.0"
+    DEVELOPMENT_TEAM: "72J2FUS22H"
+    MARKETING_VERSION: "2.1.0"
+    CURRENT_PROJECT_VERSION: "21"
+    ENABLE_HARDENED_RUNTIME: YES
+    DEAD_CODE_STRIPPING: YES
+    SWIFT_COMPILATION_MODE: wholemodule
+    SWIFT_OPTIMIZATION_LEVEL: "-O"
+targets:
+  TuckMeCore:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: ../../Sources/TuckMeCore
+    settings:
+      base:
+        PRODUCT_NAME: TuckMeCore
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "MAC_APP_STORE"
+        SKIP_INSTALL: YES
+    dependencies:
+      - sdk: libsqlite3.tbd
+      - sdk: AppKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: CoreGraphics.framework
+
+  TuckMe:
+    type: application
+    platform: macOS
+    sources:
+      - path: ../../Sources/TuckMe
+      - path: Assets.xcassets
+    settings:
+      base:
+        PRODUCT_NAME: "Tuck Me"
+        EXECUTABLE_NAME: "TuckMe"
+        PRODUCT_BUNDLE_IDENTIFIER: "com.joewilson.tuckme"
+        INFOPLIST_FILE: Info.plist
+        CODE_SIGN_ENTITLEMENTS: TuckMe-AppStore.entitlements
+        ENABLE_APP_SANDBOX: YES
+        ENABLE_USER_SELECTED_FILES: readwrite
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "MAC_APP_STORE"
+        COMBINE_HIDPI_IMAGES: YES
+        CODE_SIGN_STYLE: Automatic
+        OTHER_LDFLAGS: "-lsqlite3"
+    dependencies:
+      - target: TuckMeCore
+      - sdk: AppKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: Vision.framework
+      - sdk: ScreenCaptureKit.framework
+      - sdk: CoreImage.framework
+      - sdk: Carbon.framework
+      - sdk: ServiceManagement.framework
+      - sdk: UniformTypeIdentifiers.framework
+      - sdk: libsqlite3.tbd
