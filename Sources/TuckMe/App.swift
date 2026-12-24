@@ -1,0 +1,134 @@
+import Foundation
+import AppKit
+import SwiftUI
+
+@main
+@MainActor
+final class TuckMeApp: NSObject, NSApplicationDelegate {
+    private var statusItem: NSStatusItem?
+
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = TuckMeApp()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Prevent duplicate instances cleanly
+        let myBundleID = Bundle.main.bundleIdentifier ?? "com.joewilson.tuckme"
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: myBundleID)
+            .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
+        if !others.isEmpty {
+            DistributedNotificationCenter.default().post(
+                name: Notification.Name("com.joewilson.tuckme.qa"),
+                object: "desk"
+            )
+            NSApp.terminate(nil)
+            return
+        }
+
+        // Start core systems
+        _ = ClipStore.shared
+        ClipboardWatcher.shared.start()
+        WiggleDetector.shared.start()
+        EdgePanelController.shared.start()
+        setupStatusBarMenu()
+
+        // Optional launch arg for instant QA / first-run welcome view
+        if CommandLine.arguments.contains("--show-desk") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                EdgePanelController.shared.showDesk(animated: false)
+            }
+        }
+    }
+
+    private func setupStatusBarMenu() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let btn = item.button {
+            let img = NSImage(systemSymbolName: "paperclip", accessibilityDescription: "Tuck Me")
+            img?.isTemplate = true
+            btn.image = img
+        }
+
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+        statusItem = item
+    }
+}
+
+extension TuckMeApp: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+
+        let openItem = NSMenuItem(title: "Open Living Desk", action: #selector(openDesk), keyEquivalent: "v")
+        openItem.keyEquivalentModifierMask = [.option]
+        openItem.target = self
+        menu.addItem(openItem)
+
+        let pinItem = NSMenuItem(
+            title: TuckPrefs.shared.isDeskPinnedOpen ? "Unpin Living Desk (Auto-Tuck)" : "Pin Living Desk Open",
+            action: #selector(togglePinDesk),
+            keyEquivalent: ""
+        )
+        pinItem.target = self
+        menu.addItem(pinItem)
+
+        menu.addItem(.separator())
+
+        let captures: [(String, Selector)] = [
+            ("Capture Region…", #selector(runRegion)),
+            ("Capture Window…", #selector(runWindow)),
+            ("Scrolling Capture…", #selector(runScroll)),
+            ("Grab Screen Text (OCR)…", #selector(runOCR)),
+            ("Pick Screen Color…", #selector(runColor)),
+            ("New Quick Note", #selector(runNote))
+        ]
+        for (title, sel) in captures {
+            let mi = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+            mi.target = self
+            menu.addItem(mi)
+        }
+
+        menu.addItem(.separator())
+
+        let pauseTitle = TuckPrefs.shared.isPaused ? "Resume Clipboard Watching" : "Pause Clipboard Watching"
+        let pauseItem = NSMenuItem(title: pauseTitle, action: #selector(togglePause), keyEquivalent: "")
+        pauseItem.target = self
+        menu.addItem(pauseItem)
+
+        let edgeTitle = TuckPrefs.shared.edgeSide == .right ? "Move Strip to Left Edge" : "Move Strip to Right Edge"
+        let edgeItem = NSMenuItem(title: edgeTitle, action: #selector(flipEdge), keyEquivalent: "")
+        edgeItem.target = self
+        menu.addItem(edgeItem)
+
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(title: "Quit Tuck Me", action: #selector(quitApp), keyEquivalent: "q")
+        quitItem.target = self
+        menu.addItem(quitItem)
+    }
+
+    @objc private func openDesk() { EdgePanelController.shared.toggleDesk(fromKeyboard: false) }
+    @objc private func togglePinDesk() { EdgePanelController.shared.togglePinDeskOpen() }
+    @objc private func runRegion() { CaptureEngine.shared.captureRegion() }
+    @objc private func runWindow() { CaptureEngine.shared.captureWindow() }
+    @objc private func runScroll() { CaptureEngine.shared.startScrollingCapture() }
+    @objc private func runOCR() { CaptureEngine.shared.captureOCRText() }
+    @objc private func runColor() { CaptureEngine.shared.captureColor() }
+    @objc private func runNote() {
+        _ = ClipStore.shared.createQuickNote()
+        EdgePanelController.shared.showDesk(animated: true)
+        EdgePanelController.shared.enableKeyFocusForTyping()
+    }
+    @objc private func togglePause() {
+        TuckPrefs.shared.isPaused.toggle()
+        ClipStore.shared.flashStatus(TuckPrefs.shared.isPaused ? "Watching paused" : "Watching resumed")
+    }
+    @objc private func flipEdge() {
+        EdgePanelController.shared.setEdgeSide(TuckPrefs.shared.edgeSide == .right ? .left : .right)
+    }
+    @objc private func quitApp() { NSApp.terminate(nil) }
+}
