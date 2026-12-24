@@ -15,6 +15,10 @@
   <meta name="twitter:title" content="Tuck Me — Spatial Liquid Glass Desk for macOS" />
   <meta name="twitter:description" content="Detached Liquid Glass clip cards, Auto-Blend wallpaper tinting, ⇧⌘4 unified capture &amp; 2D scrolling stitch, local Vision OCR, and 60s Secret Shield." />
   <meta name="twitter:image" content="https://tuckme.joewilson.ai/assets/og-image.jpg" />
+  <script>
+    window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+  </script>
+  <script defer src="/_vercel/insights/script.js"></script>
   <style>
     :root {
       --bg-0: #040813;
@@ -792,6 +796,9 @@ swift test && ./scripts/install-app.sh --flavor direct</pre>
   <script>
     // Interactive Auto-Blend Tint Switcher
     const root = document.documentElement;
+    function track(name, data) {
+      try { if (typeof window.va === 'function') window.va('event', data ? { name, data } : { name }); } catch {}
+    }
     document.querySelectorAll('.swatch').forEach(btn => {
       btn.addEventListener('click', () => {
         document.querySelectorAll('.swatch').forEach(b => b.classList.remove('active'));
@@ -799,6 +806,20 @@ swift test && ./scripts/install-app.sh --flavor direct</pre>
         root.style.setProperty('--tint-rgb', btn.dataset.rgb);
         root.style.setProperty('--tint-2-rgb', btn.dataset.rgb2);
         root.style.setProperty('--tint-hex', btn.dataset.hex);
+        track('switch_tint', { swatch: btn.getAttribute('aria-label') || btn.dataset.hex });
+      });
+    });
+
+    // Track DMG downloads, GitHub clicks, and Agent Cookbook clicks
+    document.querySelectorAll('a[href*=".dmg"]').forEach((el, idx) => {
+      el.addEventListener('click', () => track('download_dmg', { placement: idx === 0 ? 'nav' : 'hero' }));
+    });
+    document.querySelectorAll('a[href*="github.com/joewilsonai/tuck-me"]').forEach(el => {
+      el.addEventListener('click', () => {
+        const href = el.getAttribute('href') || '';
+        if (href.includes('CUSTOMIZE_WITH_AI')) track('click_ai_cookbook');
+        else if (href.includes('AGENTS.md')) track('click_agents_md');
+        else track('click_github', { label: (el.textContent || '').trim().slice(0, 40) });
       });
     });
 
@@ -819,7 +840,7 @@ swift test && ./scripts/install-app.sh --flavor direct</pre>
     }
 
     // Copy build command & AI starter prompt
-    function wireCopy(btnId, srcId, defaultLabel, collapseWhitespace) {
+    function wireCopy(btnId, srcId, defaultLabel, collapseWhitespace, eventName) {
       const btn = document.getElementById(btnId);
       const src = document.getElementById(srcId);
       if (!btn || !src) return;
@@ -829,13 +850,14 @@ swift test && ./scripts/install-app.sh --flavor direct</pre>
             ? src.textContent.trim().replace(/\s+/g, ' ')
             : src.textContent.trim();
           await navigator.clipboard.writeText(text);
+          track(eventName);
           btn.textContent = 'Copied!';
           setTimeout(() => { btn.textContent = defaultLabel; }, 1800);
         } catch {}
       });
     }
-    wireCopy('copyBuildBtn', 'buildCmd', 'Copy build command', false);
-    wireCopy('copyPromptBtn', 'agentPrompt', 'Copy AI Starter Prompt', true);
+    wireCopy('copyBuildBtn', 'buildCmd', 'Copy build command', false, 'copy_build_cmd');
+    wireCopy('copyPromptBtn', 'agentPrompt', 'Copy AI Starter Prompt', true, 'copy_ai_prompt');
   </script>
 </body>
 </html>
