@@ -52,7 +52,43 @@ print(f"  Total DMG downloads: {total}")
 PY
 
 echo ""
-echo "── Website (tuckme.joewilson.ai · Vercel Web Analytics) ──"
-echo "  Dashboard: https://vercel.com/obeyllc/tuckme/analytics"
-echo "  Events tracked: pageviews, download_dmg, click_github, click_ai_cookbook, click_agents_md, copy_ai_prompt, copy_build_cmd, switch_tint"
+echo "── Website (tuckme.joewilson.ai · Cookie-Free PostHog, 14d) ──"
+python3 - << 'PY'
+import json, subprocess, urllib.request
+try:
+    def secret(name):
+        return subprocess.check_output(["/Users/joewilson/CodingProjects/gemos/bin/gem-secret", name], text=True).strip()
+    host = secret("POSTHOG_HOST").rstrip("/")
+    proj = secret("POSTHOG_PROJECT_ID")
+    pat = secret("POSTHOG_PERSONAL_API_KEY")
+    q = {
+        "query": {
+            "kind": "HogQLQuery",
+            "query": """
+                SELECT event, count() AS total, count(DISTINCT person_id) AS uniques
+                FROM events
+                WHERE timestamp >= now() - INTERVAL 14 DAY
+                  AND (properties.$host = 'tuckme.joewilson.ai' OR properties.app = 'tuck-me')
+                GROUP BY event
+                ORDER BY total DESC
+            """
+        }
+    }
+    req = urllib.request.Request(
+        f"{host}/api/projects/{proj}/query/",
+        data=json.dumps(q).encode(),
+        headers={"Authorization": f"Bearer {pat}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=15) as r:
+        rows = json.loads(r.read()).get("results", [])
+    if not rows:
+        print("  (no website events recorded yet)")
+    else:
+        for ev, total, uniq in rows:
+            print(f"  {ev:28} {total:>5} total  ({uniq} unique)")
+    print(f"  Dashboard: {host}/project/{proj}/activity/explore")
+except Exception as e:
+    print(f"  PostHog query skipped: {e}")
+PY
 echo ""

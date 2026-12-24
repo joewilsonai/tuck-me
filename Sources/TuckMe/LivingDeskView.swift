@@ -1323,13 +1323,14 @@ private struct FloatingQueueCapsule: View {
     }
 }
 
-// MARK: - FilePane-Style Liquid Glass Cursor Wiggle Pill
+// MARK: - FilePane-Style Liquid Glass Cursor Wiggle Pill + Recent Clipboard Shelf
 
 struct WigglePillView: View {
     @ObservedObject var edge = EdgePanelController.shared
     @ObservedObject var store = ClipStore.shared
     @ObservedObject var prefs = TuckPrefs.shared
     @State private var dropActive = false
+    @State private var copiedTileID: UUID? = nil
 
     var body: some View {
         Group {
@@ -1370,7 +1371,7 @@ struct WigglePillView: View {
                 }
 
             case .selectionActions(let item):
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 7) {
                         Image(systemName: item.kind.symbol)
                             .font(.system(size: 11.5, weight: .bold))
@@ -1431,6 +1432,8 @@ struct WigglePillView: View {
                             }
                         }
                     }
+
+                    wiggleRecentShelf
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
@@ -1443,7 +1446,7 @@ struct WigglePillView: View {
                 .padding(6)
 
             case .quickSummon:
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 9) {
                     HStack {
                         Label("Tuck Me", systemImage: "paperclip")
                             .font(.system(size: 11.5, weight: .semibold))
@@ -1482,6 +1485,8 @@ struct WigglePillView: View {
                             }
                         }
                     }
+
+                    wiggleRecentShelf
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 11)
@@ -1499,6 +1504,82 @@ struct WigglePillView: View {
         }
     }
 
+    @ViewBuilder
+    private var wiggleRecentShelf: some View {
+        let recent = Array(store.items.prefix(5))
+        VStack(alignment: .leading, spacing: 6) {
+            Rectangle()
+                .fill(Color.white.opacity(0.12))
+                .frame(height: 0.75)
+
+            HStack(spacing: 6) {
+                Text("CLIPBOARD SHELF")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .tracking(0.6)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if copiedTileID != nil {
+                    Label("On clipboard", systemImage: "checkmark.circle.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.green)
+                } else {
+                    Text(recent.isEmpty ? "Copy anything with ⌘C" : "Click to copy · Drag out")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+
+            if recent.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "clipboard")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text("Recent clips, screenshots, and files will appear here.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                )
+            } else {
+                HStack(spacing: 6) {
+                    ForEach(recent) { clip in
+                        WiggleShelfTileView(
+                            item: clip,
+                            isCopied: copiedTileID == clip.id,
+                            onCopyToClipboard: { copyItemFromWiggleShelf(clip) },
+                            onEdit: {
+                                edge.hideWigglePill()
+                                store.editingID = clip.id
+                                edge.showDesk(animated: true)
+                                edge.enableKeyFocusForTyping()
+                            }
+                        )
+                    }
+                }
+                .frame(height: 76)
+            }
+        }
+    }
+
+    private func copyItemFromWiggleShelf(_ item: ClipItem) {
+        PasteController.shared.copyToPasteboard(item)
+        TuckHaptics.tap(.alignment)
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
+            copiedTileID = item.id
+        }
+        store.flashStatus("Copied to clipboard")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.38) {
+            copiedTileID = nil
+            edge.hideWigglePill()
+        }
+    }
+
     private func shareItemFromCursor(_ item: ClipItem) {
         var shareObjects: [Any] = []
         if item.kind == .image, let url = item.imageURL { shareObjects = [url] }
@@ -1509,6 +1590,161 @@ struct WigglePillView: View {
             let picker = NSSharingServicePicker(items: shareObjects)
             picker.show(relativeTo: NSRect(x: v.bounds.midX, y: v.bounds.midY, width: 1, height: 1), of: v, preferredEdge: .minY)
         }
+    }
+}
+
+private struct WiggleShelfTileView: View {
+    let item: ClipItem
+    let isCopied: Bool
+    let onCopyToClipboard: () -> Void
+    let onEdit: () -> Void
+
+    @ObservedObject private var thumbCache = ThumbnailCache.shared
+    @State private var isHovered = false
+
+    var body: some View {
+        ZStack {
+            tileContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(tileBackground)
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .stroke(
+                            isCopied ? Color.green.opacity(0.90) : (isHovered ? Color.accentColor.opacity(0.75) : Color.white.opacity(0.18)),
+                            lineWidth: (isCopied || isHovered) ? 1.4 : 0.75
+                        )
+                )
+
+            if isCopied {
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(Color.black.opacity(0.56))
+                    .overlay(
+                        VStack(spacing: 3) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundStyle(.green)
+                            Text("Copied")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
+                    )
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+            }
+        }
+        .overlay {
+            NativeDragTouchOverlay(
+                item: item,
+                onTap: onCopyToClipboard,
+                onEdit: onEdit
+            )
+        }
+        .scaleEffect(isCopied ? 0.96 : (isHovered ? 1.02 : 1.0))
+        .animation(.spring(response: 0.22, dampingFraction: 0.84), value: isHovered)
+        .animation(.spring(response: 0.22, dampingFraction: 0.84), value: isCopied)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .help(item.isSecret ? "Secret Shield clip — click to copy" : "Click to copy to clipboard · Drag to drop")
+    }
+
+    @ViewBuilder
+    private var tileBackground: some View {
+        if item.isSecret {
+            Color.orange.opacity(0.16)
+        } else if item.kind == .color, let hex = item.colorHex {
+            Color(hex: hex).opacity(0.32)
+        } else if item.kind == .code {
+            Color(red: 0.06, green: 0.08, blue: 0.14).opacity(0.68)
+        } else {
+            Color.primary.opacity(isHovered ? 0.11 : 0.065)
+        }
+    }
+
+    @ViewBuilder
+    private var tileContent: some View {
+        if item.isSecret {
+            VStack(spacing: 4) {
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.orange)
+                Text("Secret")
+                    .font(.system(size: 10.5, weight: .semibold))
+                Text("••••••")
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(6)
+        } else if item.kind == .image, let url = item.imageURL {
+            let _ = thumbCache.revision
+            ZStack(alignment: .bottomLeading) {
+                if let entry = thumbCache.entry(for: url) {
+                    GeometryReader { geo in
+                        Image(nsImage: entry.thumb)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                    }
+                } else {
+                    Color.primary.opacity(0.06)
+                        .overlay(Image(systemName: "photo").font(.system(size: 15)).foregroundStyle(.secondary))
+                }
+                if item.isPinned {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(4)
+                        .background(Circle().fill(Color.black.opacity(0.55)))
+                        .padding(4)
+                }
+            }
+        } else if item.kind == .color, let hex = item.colorHex {
+            VStack(spacing: 5) {
+                Circle()
+                    .fill(Color(hex: hex))
+                    .frame(width: 24, height: 24)
+                    .overlay(Circle().stroke(Color.white.opacity(0.55), lineWidth: 1))
+                Text(hex)
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .lineLimit(1)
+            }
+            .padding(6)
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) {
+                    Image(systemName: item.kind.symbol)
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(item.kind == .code ? Color.cyan : Color.accentColor)
+                    Spacer(minLength: 0)
+                    if item.isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                }
+
+                Text(tileSnippet)
+                    .font(item.kind == .code
+                          ? .system(size: 9.5, weight: .medium, design: .monospaced)
+                          : .system(size: 10.5, weight: .medium))
+                    .foregroundStyle(item.kind == .code ? Color.white.opacity(0.92) : (item.kind == .link ? Color.accentColor : Color.primary))
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .padding(7)
+        }
+    }
+
+    private var tileSnippet: String {
+        if item.kind == .file, let first = item.fileURLs.first {
+            let count = item.fileURLs.count
+            return count > 1 ? "\(first.lastPathComponent) +\(count - 1)" : first.lastPathComponent
+        }
+        return item.displayPreviewText
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 

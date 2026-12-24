@@ -319,6 +319,7 @@ final class EdgePanelController: ObservableObject {
         isDraggingOut = true
         collapseWork?.cancel()
         peekDismissWork?.cancel()
+        wiggleDismissWork?.cancel()
     }
 
     func handleDragOutEnded(succeeded: Bool) {
@@ -326,10 +327,16 @@ final class EdgePanelController: ObservableObject {
         if succeeded {
             TuckHaptics.tap(.generic)
             ClipStore.shared.flashStatus("Dropped!")
+            if wiggleMode != .hidden {
+                hideWigglePill()
+            }
             if !TuckPrefs.shared.isDeskPinnedOpen {
                 collapseToHandle(animated: true)
             }
         } else {
+            if wiggleMode != .hidden, !isHoveringWigglePill {
+                scheduleWiggleDismiss(delay: 1.8)
+            }
             scheduleAutoCollapseIfNeeded(delay: 1.4)
         }
     }
@@ -349,13 +356,17 @@ final class EdgePanelController: ObservableObject {
     func showSelectionWigglePill(for item: ClipItem, near point: NSPoint) {
         TuckHaptics.tap(.alignment)
         wiggleMode = .selectionActions(item)
-        presentWigglePill(size: NSSize(width: 444, height: 112), near: point, autoHideDelay: 6.5)
+        let hasShelf = !ClipStore.shared.items.isEmpty
+        let size = hasShelf ? NSSize(width: 492, height: 228) : NSSize(width: 452, height: 158)
+        presentWigglePill(size: size, near: point, autoHideDelay: 8.0)
     }
 
     func showQuickSummonPill(near point: NSPoint) {
         TuckHaptics.tap(.alignment)
         wiggleMode = .quickSummon
-        presentWigglePill(size: NSSize(width: 432, height: 96), near: point, autoHideDelay: 5.5)
+        let hasShelf = !ClipStore.shared.items.isEmpty
+        let size = hasShelf ? NSSize(width: 492, height: 212) : NSSize(width: 452, height: 144)
+        presentWigglePill(size: size, near: point, autoHideDelay: 7.5)
     }
 
     func hideWigglePill() {
@@ -369,7 +380,7 @@ final class EdgePanelController: ObservableObject {
         isHoveringWigglePill = hovering
         if hovering {
             wiggleDismissWork?.cancel()
-        } else if wiggleMode != .hidden {
+        } else if wiggleMode != .hidden, !isDraggingOut {
             scheduleWiggleDismiss(delay: 1.8)
         }
     }

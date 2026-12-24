@@ -16,9 +16,17 @@
   <meta name="twitter:description" content="Detached Liquid Glass clip cards, Auto-Blend wallpaper tinting, ⇧⌘4 unified capture &amp; 2D scrolling stitch, local Vision OCR, and 60s Secret Shield." />
   <meta name="twitter:image" content="https://tuckme.joewilson.ai/assets/og-image.jpg" />
   <script>
-    window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+    !function(t,e){var o,n,p,r;e.__SV||(window.posthog=e,e._i=[],e.init=function(i,s,a){function g(t,e){var o=e.split(".");2==o.length&&(t=t[o[0]],e=o[1]),t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}}(p=t.createElement("script")).type="text/javascript",p.crossOrigin="anonymous",p.async=!0,p.src=s.api_host.replace(".i.posthog.com","-assets.i.posthog.com")+"/static/array.js",(r=t.getElementsByTagName("script")[0]).parentNode.insertBefore(p,r);var u=e;for(void 0!==a?u=e[a]=[]:a="posthog",u.people=u.people||[],u.toString=function(t){var e="posthog";return"posthog"!==a&&(e+="."+a),t||(e+=" (stub)"),e},u.people.toString=function(){return u.toString(1)+".people (stub)"},o="init capture register register_once register_for_session unregister opt_out_capturing has_opted_out_capturing opt_in_capturing reset isFeatureEnabled getFeatureFlag getFeatureFlagPayload reloadFeatureFlags group identify setPersonProperties setPersonPropertiesForFlags resetPersonPropertiesForFlags setGroupPropertiesForFlags resetGroupPropertiesForFlags resetGroups onFeatureFlags addFeatureFlagsHandler onSessionId getSurveys getActiveMatchingSurveys renderSurvey canRenderSurvey getNextSurveyStep".split(" "),n=0;n<o.length;n++)g(u,o[n]);e._i.push([i,s,a])},e.__SV=1)}(document,window.posthog||[]);
+    posthog.init('phc_xQIPaaC8wp7DYtPQIhuwWn1Vf1mXmo7yQhaYLcTR8Xo', {
+      api_host: 'https://us.posthog.com',
+      persistence: 'memory',
+      person_profiles: 'identified_only',
+      autocapture: false,
+      capture_pageview: true,
+      capture_pageleave: true
+    });
+    posthog.register({ app: 'tuck-me', site: 'tuckme.joewilson.ai' });
   </script>
-  <script defer src="/_vercel/insights/script.js"></script>
   <style>
     :root {
       --bg-0: #040813;
@@ -430,7 +438,8 @@
     /* Comparison Table */
     .table-shell {
       border-radius: var(--radius-lg);
-      overflow: hidden;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
       background: linear-gradient(160deg, rgba(var(--tint-rgb), 0.07), rgba(255, 255, 255, 0.03));
       border: 1px solid rgba(255, 255, 255, 0.14);
       backdrop-filter: blur(24px);
@@ -503,6 +512,8 @@
       font-size: 15px;
       line-height: 1.6;
       color: #F1F5F9;
+      overflow-wrap: anywhere;
+      word-break: break-word;
     }
 
     .agent-actions {
@@ -541,6 +552,20 @@
       .nav-links { display: none; }
     }
 
+    @media (max-width: 640px) {
+      .wrap { padding: 0 16px; }
+      header { padding: 0 12px; }
+      table { font-size: 13px; table-layout: fixed; }
+      th, td { padding: 12px 10px; overflow-wrap: break-word; }
+      th:first-child, td:first-child { width: 46%; }
+      th:not(:first-child), td:not(:first-child) { width: 27%; }
+      .sub-yes { font-size: 12px; }
+      .agent-card { padding: 22px 18px; }
+      .prompt-box { padding: 14px 15px; font-size: 13.5px; }
+      .code-shell { padding: 16px; }
+      .code-shell pre { font-size: 12px; max-width: 100%; }
+    }
+
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { transition: none !important; animation: none !important; }
     }
@@ -561,7 +586,7 @@
         <a href="#agents">Customize with AI</a>
         <a href="https://github.com/joewilsonai/tuck-me" target="_blank" rel="noopener">GitHub</a>
       </div>
-      <a class="btn btn-primary btn-sm" href="https://github.com/joewilsonai/tuck-me/releases/latest/download/Tuck-Me-2.1.0-macOS.dmg">
+      <a class="btn btn-primary btn-sm" href="https://github.com/joewilsonai/tuck-me/releases/latest/download/Tuck-Me-2.1.1-macOS.dmg">
         Download DMG
       </a>
     </nav>
@@ -579,15 +604,15 @@
           Tuck Me lives as a whisper-thin optical light sliver along your screen edge. Bump the edge, drag a file onto it, wiggle your mouse, or hit <kbd>⌥V</kbd> — and your clips fan out as independent floating Liquid Glass tiles.
         </p>
         <div class="cta-row">
-          <a class="btn btn-primary" href="https://github.com/joewilsonai/tuck-me/releases/latest/download/Tuck-Me-2.1.0-macOS.dmg">
-            Download for macOS (2.5 MB)
+          <a class="btn btn-primary" href="https://github.com/joewilsonai/tuck-me/releases/latest/download/Tuck-Me-2.1.1-macOS.dmg">
+            Download for macOS (3.6 MB)
           </a>
           <a class="btn btn-glass" href="https://github.com/joewilsonai/tuck-me" target="_blank" rel="noopener">
             View Source on GitHub
           </a>
         </div>
         <p class="meta-note">
-          Requires macOS 26.0+ · Apple Silicon &amp; Universal · Pure Swift · Zero telemetry · Mac App Store edition coming soon
+          Requires macOS 26.0+ · Universal Apple Silicon &amp; Intel · Signed &amp; Apple-notarized · Pure Swift · Zero telemetry
         </p>
 
         <div class="tint-bar" role="group" aria-label="Try Auto-Blend Glass Tint">
@@ -649,8 +674,8 @@
           <p>Copy once with <kbd>⌘C</kbd> and a floating confirmation card slides out with one-tap Pin, Edit, Markup, Paste OCR, Clean URL, or Queue.</p>
         </div>
         <div class="pillar">
-          <h3>FilePane-style Wiggle</h3>
-          <p>Shake your mouse while dragging a file or over selected text to bloom an instant Liquid Glass drop target or action pill beside your cursor.</p>
+          <h3>FilePane-style Wiggle + Shelf</h3>
+          <p>Shake your mouse anywhere to bloom a Liquid Glass action bar with your 5 latest clipboard items right beside your cursor—click any tile to load it onto your clipboard, or drag it straight out.</p>
         </div>
         <div class="pillar">
           <h3>Deal &amp; Merge + Drag Out</h3>
@@ -786,7 +811,7 @@ swift test && ./scripts/install-app.sh --flavor direct</pre>
         <a href="https://github.com/joewilsonai/tuck-me" target="_blank" rel="noopener">GitHub</a>
         <a href="https://github.com/joewilsonai/tuck-me/blob/main/AGENTS.md" target="_blank" rel="noopener">AGENTS.md</a>
         <a href="https://github.com/joewilsonai/tuck-me/blob/main/docs/CUSTOMIZE_WITH_AI.md" target="_blank" rel="noopener">AI Cookbook</a>
-        <a href="https://github.com/joewilsonai/tuck-me/releases/latest" target="_blank" rel="noopener">Releases (v2.1.0)</a>
+        <a href="https://github.com/joewilsonai/tuck-me/releases/latest" target="_blank" rel="noopener">Releases (v2.1.1)</a>
         <a href="/privacy">Privacy Policy</a>
         <a href="https://github.com/joewilsonai/tuck-me/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
       </div>
@@ -797,7 +822,11 @@ swift test && ./scripts/install-app.sh --flavor direct</pre>
     // Interactive Auto-Blend Tint Switcher
     const root = document.documentElement;
     function track(name, data) {
-      try { if (typeof window.va === 'function') window.va('event', data ? { name, data } : { name }); } catch {}
+      try {
+        if (window.posthog && typeof window.posthog.capture === 'function') {
+          window.posthog.capture('tuckme_' + name, Object.assign({ app: 'tuck-me' }, data || {}));
+        }
+      } catch {}
     }
     document.querySelectorAll('.swatch').forEach(btn => {
       btn.addEventListener('click', () => {

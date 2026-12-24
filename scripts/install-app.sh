@@ -9,8 +9,8 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 FLAVOR="direct"
 OUT_APP="${TUCKME_OUT_APP:-$HOME/Applications/Tuck Me.app}"
 QA_FLAG=""
-VERSION="2.1.0"
-BUILD_NUM="22"
+VERSION="2.1.1"
+BUILD_NUM="23"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -31,11 +31,13 @@ if [[ -n "$QA_FLAG" ]]; then
   SWIFT_FLAGS+=("-Xswiftc" "-DTUCKME_QA")
 fi
 
-# Resolve code-signing identity (env override -> Apple Development/Distribution -> ad-hoc '-')
+# Resolve code-signing identity (env override -> Developer ID Application -> Apple Distribution/Development -> ad-hoc '-')
 SIGN_ID="${TUCKME_SIGN_ID:-}"
 if [[ -z "$SIGN_ID" ]]; then
   if [[ "$FLAVOR" == "appstore" ]]; then
     SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Distribution/{print $2; exit}')"
+  else
+    SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application/{print $2; exit}')"
   fi
   if [[ -z "$SIGN_ID" ]]; then
     SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/{print $2; exit}')"
@@ -46,10 +48,15 @@ if [[ -z "$SIGN_ID" ]]; then
 fi
 
 cd "$REPO"
-echo "→ Building TuckMe ($FLAVOR, release)..."
-swift build -c release ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"}
-
-BIN_DIR="$(swift build -c release ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"} --show-bin-path)"
+if [[ "${TUCKME_UNIVERSAL:-0}" == "1" ]]; then
+  echo "→ Building TuckMe ($FLAVOR, universal arm64 + x86_64 release)..."
+  swift build -c release --arch arm64 --arch x86_64 ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"}
+  BIN_DIR="$(swift build -c release --arch arm64 --arch x86_64 ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"} --show-bin-path)"
+else
+  echo "→ Building TuckMe ($FLAVOR, release)..."
+  swift build -c release ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"}
+  BIN_DIR="$(swift build -c release ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"} --show-bin-path)"
+fi
 BIN="$BIN_DIR/TuckMe"
 ICONSET="$REPO/.build/AppIcon.iconset"
 ICNS="$REPO/.build/AppIcon.icns"
@@ -120,6 +127,10 @@ ${ACCESSIBILITY_PLIST}
 EOF
 
 echo "→ Signing $OUT_APP ($FLAVOR) with: $SIGN_ID"
-codesign --force --deep --options runtime --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" "$OUT_APP"
+TIMESTAMP_FLAG=()
+if [[ "$SIGN_ID" != "-" ]]; then
+  TIMESTAMP_FLAG+=("--timestamp")
+fi
+codesign --force --deep --options runtime ${TIMESTAMP_FLAG[@]+"${TIMESTAMP_FLAG[@]}"} --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" "$OUT_APP"
 codesign --verify --deep --strict --verbose=2 "$OUT_APP"
 echo "✓ Ready ($FLAVOR): $OUT_APP"
