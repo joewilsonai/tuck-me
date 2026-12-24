@@ -39,6 +39,7 @@ final class EdgePanelController: ObservableObject {
     static let shared = EdgePanelController()
 
     @Published var mode: EdgeMode = .handle
+    @Published var panelSize: CGSize = CGSize(width: 12, height: 96)
     @Published var isHoveringPanel: Bool = false
     @Published var isSettingsPresented: Bool = false
     @Published var isSearchFocused: Bool = false
@@ -49,9 +50,11 @@ final class EdgePanelController: ObservableObject {
 
     private var edgePanel: TuckEdgePanel?
     private var edgeGlass: NSGlassEffectView?
+    private var edgeHost: NSHostingView<EdgeRootView>?
 
     private var wigglePanel: WiggleCursorPanel?
     private var wiggleGlass: NSGlassEffectView?
+    private var wiggleHost: NSHostingView<WigglePillView>?
     private var wiggleAnchorPoint: NSPoint = .zero
     private var wiggleShownAt: TimeInterval = 0
 
@@ -117,20 +120,32 @@ final class EdgePanelController: ObservableObject {
         panel.isMovable = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
 
-        let glass = NSGlassEffectView(frame: NSRect(origin: .zero, size: initialFrame.size))
+        let container = NSView(frame: NSRect(origin: .zero, size: initialFrame.size))
+        container.autoresizingMask = [.width, .height]
+
+        let glass = NSGlassEffectView(frame: container.bounds)
         glass.style = .regular
         glass.cornerRadius = 6
-        glass.autoresizingMask = [.width, .height]
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(glass)
+        NSLayoutConstraint.activate([
+            glass.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            glass.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            glass.topAnchor.constraint(equalTo: container.topAnchor),
+            glass.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
 
         let host = NSHostingView(rootView: EdgeRootView())
+        host.sizingOptions = []
         host.frame = glass.bounds
         host.autoresizingMask = [.width, .height]
         glass.contentView = host
-        panel.contentView = glass
+        panel.contentView = container
 
         panel.orderFrontRegardless()
         self.edgePanel = panel
         self.edgeGlass = glass
+        self.edgeHost = host
     }
 
     private func setupWigglePanel() {
@@ -148,19 +163,31 @@ final class EdgePanelController: ObservableObject {
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
 
-        let glass = NSGlassEffectView(frame: NSRect(origin: .zero, size: size))
+        let container = NSView(frame: NSRect(origin: .zero, size: size))
+        container.autoresizingMask = [.width, .height]
+
+        let glass = NSGlassEffectView(frame: container.bounds)
         glass.style = .regular
         glass.cornerRadius = 18
-        glass.autoresizingMask = [.width, .height]
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(glass)
+        NSLayoutConstraint.activate([
+            glass.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            glass.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            glass.topAnchor.constraint(equalTo: container.topAnchor),
+            glass.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
 
         let host = NSHostingView(rootView: WigglePillView())
+        host.sizingOptions = []
         host.frame = glass.bounds
         host.autoresizingMask = [.width, .height]
         glass.contentView = host
-        panel.contentView = glass
+        panel.contentView = container
 
         self.wigglePanel = panel
         self.wiggleGlass = glass
+        self.wiggleHost = host
     }
 
     // MARK: - Public Cross-File Hooks
@@ -331,11 +358,15 @@ final class EdgePanelController: ObservableObject {
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if reduceMotion {
             panel.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: size), display: true)
+            panel.contentView?.layoutSubtreeIfNeeded()
+            wiggleHost?.frame = wiggleGlass?.bounds ?? NSRect(origin: .zero, size: size)
             panel.alphaValue = 1
             panel.orderFrontRegardless()
         } else {
             // Never animate from scale(0) — start subtle offset + opacity fade in
             panel.setFrame(NSRect(origin: NSPoint(x: x, y: y - 6), size: size), display: true)
+            panel.contentView?.layoutSubtreeIfNeeded()
+            wiggleHost?.frame = wiggleGlass?.bounds ?? NSRect(origin: .zero, size: size)
             panel.alphaValue = 0.0
             panel.orderFrontRegardless()
             NSAnimationContext.runAnimationGroup { ctx in
@@ -385,6 +416,7 @@ final class EdgePanelController: ObservableObject {
         let screen = activeScreen()
         let frame = targetFrame(for: next, on: screen)
         mode = next
+        panelSize = frame.size
 
         let targetRadius: CGFloat
         switch next {
@@ -401,6 +433,8 @@ final class EdgePanelController: ObservableObject {
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if !animated || reduceMotion {
             panel.setFrame(frame, display: true)
+            panel.contentView?.layoutSubtreeIfNeeded()
+            edgeHost?.frame = edgeGlass?.bounds ?? NSRect(origin: .zero, size: frame.size)
         } else {
             // Exits slightly faster than enters (Apple / Emil Kowalski motion discipline)
             let dur: TimeInterval = (next == .handle) ? 0.18 : 0.24
@@ -408,6 +442,12 @@ final class EdgePanelController: ObservableObject {
                 ctx.duration = dur
                 ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
                 panel.animator().setFrame(frame, display: true)
+            } completionHandler: { [weak self] in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.edgePanel?.contentView?.layoutSubtreeIfNeeded()
+                    self.edgeHost?.frame = self.edgeGlass?.bounds ?? NSRect(origin: .zero, size: frame.size)
+                }
             }
         }
     }

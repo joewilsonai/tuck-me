@@ -20,7 +20,7 @@ struct EdgeRootView: View {
                 LivingDeskPanelView()
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(width: edge.panelSize.width, height: edge.panelSize.height)
         .onHover { hovering in
             edge.panelHoverChanged(hovering)
         }
