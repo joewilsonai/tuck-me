@@ -681,23 +681,8 @@ private struct SpatialArtifactCard: View {
                 // Fixed-height Header Row (zero layout shift on hover! Right side cross-fades between timestamp and action orbs!)
                 fixedCardHeaderRow
 
-                // Native AppKit NSDraggingSource + First-Mouse Click Surface (Zero-Focus-Steal Drag Out & Click Paste!)
-                NativeClipDragHost(
-                    item: item,
-                    onTap: {
-                        TuckHaptics.tap(.generic)
-                        pastePulse = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
-                            pastePulse = false
-                            PasteController.shared.pasteItem(item)
-                        }
-                    },
-                    onEdit: {
-                        draftText = item.text ?? ""
-                        store.editingID = item.id
-                        edge.enableKeyFocusForTyping()
-                    }
-                ) {
+                // Pure SwiftUI Preview Body + Transparent Native AppKit NSDraggingSource Overlay (Perfect Text Wrap + Native Drag Out!)
+                Group {
                     switch item.kind {
                     case .image:
                         fullBleedImagePlate
@@ -708,6 +693,24 @@ private struct SpatialArtifactCard: View {
                     default:
                         editorialArtifactTile
                     }
+                }
+                .overlay {
+                    NativeDragTouchOverlay(
+                        item: item,
+                        onTap: {
+                            TuckHaptics.tap(.generic)
+                            pastePulse = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
+                                pastePulse = false
+                                PasteController.shared.pasteItem(item)
+                            }
+                        },
+                        onEdit: {
+                            draftText = item.text ?? ""
+                            store.editingID = item.id
+                            edge.enableKeyFocusForTyping()
+                        }
+                    )
                 }
 
                 // Dedicated interactive footer bar for image OCR/Markup & color/link quick pills (zero overlap with drag host!)

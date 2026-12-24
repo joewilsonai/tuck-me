@@ -2,65 +2,38 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
-// MARK: - Native AppKit Drag-Out + First-Mouse Click Surface (Zero-Focus-Steal, Works in Chrome/Finder/Slack/LinkedIn/Lens!)
+// MARK: - Transparent Native AppKit Drag-Out + First-Mouse Click Overlay (Zero Nested Hosting — Pure SwiftUI Text Wrapping!)
 
-struct NativeClipDragHost<Content: View>: NSViewRepresentable {
+struct NativeDragTouchOverlay: NSViewRepresentable {
     let item: ClipItem
     let onTap: () -> Void
     let onEdit: () -> Void
-    let content: Content
 
-    init(item: ClipItem, onTap: @escaping () -> Void, onEdit: @escaping () -> Void, @ViewBuilder content: () -> Content) {
-        self.item = item
-        self.onTap = onTap
-        self.onEdit = onEdit
-        self.content = content()
+    func makeNSView(context: Context) -> ClipDragOverlayView {
+        ClipDragOverlayView(item: item, onTap: onTap, onEdit: onEdit)
     }
 
-    func makeNSView(context: Context) -> ClipDragContainerView<Content> {
-        ClipDragContainerView(item: item, onTap: onTap, onEdit: onEdit, rootView: content)
-    }
-
-    func updateNSView(_ nsView: ClipDragContainerView<Content>, context: Context) {
+    func updateNSView(_ nsView: ClipDragOverlayView, context: Context) {
         nsView.item = item
         nsView.onTap = onTap
         nsView.onEdit = onEdit
-        nsView.hostingController.rootView = content
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ClipDragContainerView<Content>, context: Context) -> CGSize? {
-        let proposedW = proposal.width ?? 360
-        let fitting = nsView.hostingController.sizeThatFits(in: CGSize(width: proposedW, height: 1200))
-        return CGSize(width: proposedW, height: max(28, fitting.height))
     }
 }
 
-final class ClipDragContainerView<Content: View>: NSView, NSDraggingSource {
+final class ClipDragOverlayView: NSView, NSDraggingSource {
     var item: ClipItem
     var onTap: () -> Void
     var onEdit: () -> Void
-    let hostingController: NSHostingController<Content>
 
     private var mouseDownEvent: NSEvent?
     private var mouseDownLocation: NSPoint = .zero
     private var didStartDrag = false
 
-    init(item: ClipItem, onTap: @escaping () -> Void, onEdit: @escaping () -> Void, rootView: Content) {
+    init(item: ClipItem, onTap: @escaping () -> Void, onEdit: @escaping () -> Void) {
         self.item = item
         self.onTap = onTap
         self.onEdit = onEdit
-        self.hostingController = NSHostingController(rootView: rootView)
         super.init(frame: .zero)
-
-        let v = hostingController.view
-        v.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(v)
-        NSLayoutConstraint.activate([
-            v.leadingAnchor.constraint(equalTo: leadingAnchor),
-            v.trailingAnchor.constraint(equalTo: trailingAnchor),
-            v.topAnchor.constraint(equalTo: topAnchor),
-            v.bottomAnchor.constraint(equalTo: bottomAnchor)
-        ])
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -68,14 +41,9 @@ final class ClipDragContainerView<Content: View>: NSView, NSDraggingSource {
     // CRITICAL for .nonactivatingPanel: first click/drag starts immediately without activating Tuck Me!
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    // Intercept mouse events on the card preview body so short click = Paste and drag >= 5pt = Native NSDraggingSession!
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard bounds.contains(convert(point, from: superview)) else { return nil }
         return self
-    }
-
-    override var intrinsicContentSize: NSSize {
-        hostingController.view.intrinsicContentSize
     }
 
     override func scrollWheel(with event: NSEvent) {
