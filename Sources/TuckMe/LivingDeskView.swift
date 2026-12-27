@@ -282,6 +282,7 @@ private struct SpatialDeckView: View {
     @ObservedObject var prefs = TuckPrefs.shared
     @ObservedObject var ambient = AmbientChromaSampler.shared
     @ObservedObject var capture = CaptureEngine.shared
+    @ObservedObject var cloudSync = CloudSyncEngine.shared
     @Namespace private var cmdNS
     @State private var appeared = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -496,23 +497,38 @@ private struct SpatialDeckView: View {
                     .overlay(Capsule().stroke(Color.white.opacity(prefs.glassTheme.rimOpacity), lineWidth: 0.8))
                 } else {
                     // Main Sculpted Optical Capsule
-                    HStack(spacing: 6) {
-                        Image(systemName: "paperclip")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(Color.accentColor)
-                        Text("Tuck Me")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .tracking(-0.2)
-                        if prefs.isPaused {
-                            Circle().fill(Color.orange).frame(width: 6, height: 6)
+                    Button {
+                        TuckHaptics.tap(.alignment)
+                        Task { @MainActor in
+                            await cloudSync.fetchChangesNow()
+                            store.flashStatus(cloudSync.status.label)
                         }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "paperclip")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(Color.accentColor)
+                            Text("Tuck Me")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .tracking(-0.2)
+                            if prefs.isPaused {
+                                Circle().fill(Color.orange).frame(width: 6, height: 6)
+                            } else if cloudSync.isSyncEnabled && CloudEntitlementCheck.hasCloudKitEntitlement {
+                                Image(systemName: cloudSync.status.symbol)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(cloudSync.status.isHealthy ? Color.accentColor.opacity(0.85) : Color.orange)
+                                    .symbolEffect(.pulse, isActive: cloudSync.status == .syncing)
+                            }
+                        }
+                        .padding(.leading, 13)
+                        .padding(.trailing, 11)
+                        .padding(.vertical, 9)
                     }
-                    .padding(.leading, 13)
-                    .padding(.trailing, 11)
-                    .padding(.vertical, 9)
+                    .buttonStyle(.plain)
                     .glassEffect(prefs.glassTheme.chromeGlass, in: Capsule())
                     .glassEffectID("morphSurface", in: morphNS)
                     .overlay(Capsule().stroke(Color.white.opacity(prefs.glassTheme.rimOpacity), lineWidth: 0.8))
+                    .help("iCloud Sync: \(cloudSync.status.label) — Click to sync Macs & iPhone now")
 
                     // Unified Capture Viewfinder Pill (Tap for ⇧⌘4 Viewfinder, Chevron morphs Capture Instruments!)
                     HStack(spacing: 0) {
@@ -754,6 +770,22 @@ private struct SpatialArtifactCard: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(item.kind == .code ? Color.white.opacity(0.68) : Color.secondary)
                 .lineLimit(1)
+
+            if item.isFromOtherDevice, let sym = item.originSymbol {
+                HStack(spacing: 3) {
+                    Image(systemName: sym)
+                        .font(.system(size: 9.5, weight: .semibold))
+                    if let dev = item.originDeviceName, !dev.isEmpty {
+                        Text(dev)
+                            .font(.system(size: 9.5, weight: .medium))
+                            .lineLimit(1)
+                    }
+                }
+                .foregroundStyle(Color.accentColor.opacity(0.9))
+                .padding(.horizontal, 5.5)
+                .padding(.vertical, 1.5)
+                .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+            }
 
             Spacer(minLength: 4)
 
@@ -1894,6 +1926,7 @@ struct OnboardingSheetView: View {
     @ObservedObject var edge = EdgePanelController.shared
     @ObservedObject var ambient = AmbientChromaSampler.shared
     @ObservedObject var loginMgr = LaunchAtLoginManager.shared
+    @ObservedObject var cloudSync = CloudSyncEngine.shared
     let onFinish: () -> Void
     let onDismiss: () -> Void
 
@@ -2113,6 +2146,7 @@ struct TuckSettingsView: View {
     @ObservedObject var edge = EdgePanelController.shared
     @ObservedObject var ambient = AmbientChromaSampler.shared
     @ObservedObject var loginMgr = LaunchAtLoginManager.shared
+    @ObservedObject var cloudSync = CloudSyncEngine.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
@@ -2187,6 +2221,45 @@ struct TuckSettingsView: View {
 
             Toggle("Trackpad haptic feedback", isOn: $prefs.hapticsEnabled)
                 .font(.system(size: 12))
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: cloudSync.status.symbol)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(cloudSync.status.isHealthy ? Color.accentColor : Color.orange)
+                    Text("iCloud Sync (Mac & iPhone)")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(cloudSync.status.label)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+
+                Toggle("Sync Clips via Private iCloud", isOn: $cloudSync.isSyncEnabled)
+                    .font(.system(size: 12))
+
+                Toggle("Sync Screenshots & Images (≤15 MB)", isOn: $cloudSync.syncImagesEnabled)
+                    .font(.system(size: 12))
+                    .disabled(!cloudSync.isSyncEnabled)
+
+                HStack {
+                    Text("Secrets & passwords never leave this Mac.")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Sync Now") {
+                        Task { @MainActor in
+                            await cloudSync.fetchChangesNow()
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(!cloudSync.isSyncEnabled)
+                }
+            }
 
             Divider()
 

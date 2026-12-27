@@ -508,6 +508,46 @@ final class ClipStore: ObservableObject {
         purgeExpiredSecrets()
         enforceRetention()
         syncSecretTimerState()
+
+        CloudSyncEngine.shared.onRemoteUpsert = { [weak self] remote in
+            self?.applyRemoteUpsert(remote)
+        }
+        CloudSyncEngine.shared.onRemoteDelete = { [weak self] id in
+            self?.applyRemoteDelete(id: id)
+        }
+        CloudSyncEngine.shared.configure(database: db)
+    }
+
+    func applyRemoteUpsert(_ remote: ClipItem) {
+        if let idx = items.firstIndex(where: { $0.id == remote.id }) {
+            if items[idx].updatedAt > remote.updatedAt { return }
+            items[idx] = remote
+        } else if !remote.contentHash.isEmpty,
+                  let dupIdx = items.firstIndex(where: { $0.contentHash == remote.contentHash && abs($0.updatedAt.timeIntervalSince(remote.updatedAt)) < 30 }) {
+            if items[dupIdx].updatedAt >= remote.updatedAt { return }
+            items[dupIdx] = remote
+        } else {
+            items.insert(remote, at: 0)
+        }
+        if let url = remote.imageURL {
+            ThumbnailCache.shared.invalidate(url: url)
+        }
+        resort()
+        syncSecretTimerState()
+    }
+
+    func applyRemoteDelete(id: UUID) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        let removed = items.remove(at: idx)
+        queueIDs.removeAll { $0 == id }
+        if editingID == id { editingID = nil }
+        if latestPeekItem?.id == id { latestPeekItem = items.first }
+        if let fn = removed.imageFilename {
+            let url = TuckPaths.mediaDir.appendingPathComponent(fn)
+            try? FileManager.default.removeItem(at: url)
+            ThumbnailCache.shared.invalidate(url: url)
+        }
+        syncSecretTimerState()
     }
 
     var pinnedItems: [ClipItem] {
@@ -547,11 +587,19 @@ final class ClipStore: ObservableObject {
         let isBurst = recentCopyTimestamps.count >= 2 && !newItem.isSecret
 
         var itemToStore = newItem
+        if itemToStore.originDeviceName == nil {
+            itemToStore.originDeviceName = DeviceIdentity.currentName
+        }
+        if itemToStore.originPlatform == nil {
+            itemToStore.originPlatform = DeviceIdentity.currentPlatform
+        }
         if let idx = items.firstIndex(where: { $0.contentHash == newItem.contentHash && !$0.contentHash.isEmpty }) {
             var existing = items.remove(at: idx)
             existing.updatedAt = now
             if let app = newItem.sourceAppName { existing.sourceAppName = app }
             if let bid = newItem.sourceBundleID { existing.sourceBundleID = bid }
+            existing.originDeviceName = itemToStore.originDeviceName
+            existing.originPlatform = itemToStore.originPlatform
             if existing.isSecret { existing.secretExpiresAt = now.addingTimeInterval(60) }
             itemToStore = existing
         }
@@ -559,6 +607,7 @@ final class ClipStore: ObservableObject {
         items.insert(itemToStore, at: 0)
         resort()
         db.upsert(itemToStore)
+        CloudSyncEngine.shared.enqueueSave(itemToStore)
         latestPeekItem = itemToStore
 
         if isBurst {
@@ -591,11 +640,14 @@ final class ClipStore: ObservableObject {
             text: initialText, rtfData: nil, ocrText: nil, imageFilename: nil,
             filePaths: [], sourceAppName: "Tuck Me", sourceBundleID: Bundle.main.bundleIdentifier,
             colorHex: nil, isPinned: false, isSecret: false, secretExpiresAt: nil,
-            byteSize: Int64(initialText.utf8.count)
+            byteSize: Int64(initialText.utf8.count),
+            originDeviceName: DeviceIdentity.currentName,
+            originPlatform: DeviceIdentity.currentPlatform
         )
         items.insert(item, at: 0)
         resort()
         db.upsert(item)
+        CloudSyncEngine.shared.enqueueSave(item)
         editingID = item.id
         return item
     }
@@ -606,6 +658,8 @@ final class ClipStore: ObservableObject {
         item.text = newText
         item.updatedAt = Date()
         item.byteSize = Int64(newText.utf8.count)
+        item.originDeviceName = DeviceIdentity.currentName
+        item.originPlatform = DeviceIdentity.currentPlatform
         if item.kind != .note {
             let (k, hex, title) = SmartClassifier.classify(text: newText)
             item.kind = k
@@ -618,6 +672,7 @@ final class ClipStore: ObservableObject {
         }
         items[idx] = item
         db.upsert(item)
+        CloudSyncEngine.shared.enqueueSave(item)
     }
 
     func updateOCR(id: UUID, ocrText: String) {
@@ -626,6 +681,7 @@ final class ClipStore: ObservableObject {
         item.ocrText = ocrText
         items[idx] = item
         db.upsert(item)
+        CloudSyncEngine.shared.enqueueSave(item)
         if latestPeekItem?.id == id { latestPeekItem = item }
     }
 
@@ -639,8 +695,11 @@ final class ClipStore: ObservableObject {
         item.byteSize = Int64(pngData.count)
         item.updatedAt = Date()
         item.contentHash = SmartTransforms.sha256(pngData)
+        item.originDeviceName = DeviceIdentity.currentName
+        item.originPlatform = DeviceIdentity.currentPlatform
         items[idx] = item
         db.upsert(item)
+        CloudSyncEngine.shared.enqueueSave(item)
         ThumbnailCache.shared.invalidate(url: dst)
         if latestPeekItem?.id == id { latestPeekItem = item }
     }
@@ -653,9 +712,11 @@ final class ClipStore: ObservableObject {
             return
         }
         item.isPinned.toggle()
+        item.updatedAt = Date()
         items[idx] = item
         resort()
         db.upsert(item)
+        CloudSyncEngine.shared.enqueueSave(item)
         if latestPeekItem?.id == id { latestPeekItem = item }
         flashStatus(item.isPinned ? "Pinned to Top" : "Unpinned")
     }
@@ -684,6 +745,7 @@ final class ClipStore: ObservableObject {
             ThumbnailCache.shared.invalidate(url: url)
         }
         db.delete(id: id)
+        CloudSyncEngine.shared.enqueueDelete(id: id)
         syncSecretTimerState()
     }
 
@@ -698,6 +760,7 @@ final class ClipStore: ObservableObject {
             }
         }
         db.deleteBatch(ids: ids)
+        CloudSyncEngine.shared.enqueueDelete(ids: ids)
         items.removeAll { !$0.isPinned }
         queueIDs.removeAll { qid in !items.contains(where: { $0.id == qid }) }
         syncSecretTimerState()

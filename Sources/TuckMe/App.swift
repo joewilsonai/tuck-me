@@ -32,6 +32,18 @@ final class TuckMeApp: NSObject, NSApplicationDelegate {
         if !isStudioDemo {
             ClipboardWatcher.shared.start()
             WiggleDetector.shared.start()
+            if CloudEntitlementCheck.hasCloudKitEntitlement {
+                NSApp.registerForRemoteNotifications()
+            }
+            NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification,
+                object: nil,
+                queue: .main
+            ) { _ in
+                Task { @MainActor in
+                    await CloudSyncEngine.shared.fetchChangesNow()
+                }
+            }
         }
         EdgePanelController.shared.start()
         if !isStudioDemo {
@@ -61,6 +73,10 @@ final class TuckMeApp: NSObject, NSApplicationDelegate {
                 EdgePanelController.shared.showOnboarding()
             }
         }
+    }
+
+    func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
+        CloudSyncEngine.shared.handleRemoteNotification(userInfo)
     }
 
     private func setupStatusBarMenu() {
@@ -121,6 +137,11 @@ extension TuckMeApp: NSMenuDelegate {
         setupItem.target = self
         menu.addItem(setupItem)
 
+        let syncTitle = "iCloud Sync: \(CloudSyncEngine.shared.status.label)"
+        let syncItem = NSMenuItem(title: syncTitle, action: #selector(syncNow), keyEquivalent: "")
+        syncItem.target = self
+        menu.addItem(syncItem)
+
         let pauseTitle = TuckPrefs.shared.isPaused ? "Resume Clipboard Watching" : "Pause Clipboard Watching"
         let pauseItem = NSMenuItem(title: pauseTitle, action: #selector(togglePause), keyEquivalent: "")
         pauseItem.target = self
@@ -150,6 +171,12 @@ extension TuckMeApp: NSMenuDelegate {
         _ = ClipStore.shared.createQuickNote()
         EdgePanelController.shared.showDesk(animated: true)
         EdgePanelController.shared.enableKeyFocusForTyping()
+    }
+    @objc private func syncNow() {
+        Task { @MainActor in
+            await CloudSyncEngine.shared.fetchChangesNow()
+            ClipStore.shared.flashStatus(CloudSyncEngine.shared.status.label)
+        }
     }
     @objc private func togglePause() {
         TuckPrefs.shared.isPaused.toggle()

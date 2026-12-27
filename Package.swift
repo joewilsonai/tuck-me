@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "TuckMe",
-    platforms: [.macOS("26.0")],
+    platforms: [.macOS("26.0"), .iOS("26.0")],
     products: [
         .library(name: "TuckMeCore", targets: ["TuckMeCore"]),
         .executable(name: "TuckMe", targets: ["TuckMe"])
@@ -14,9 +14,12 @@ let package = Package(
             path: "Sources/TuckMeCore",
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
-                .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
-                .linkedFramework("CoreGraphics")
+                .linkedFramework("CoreGraphics"),
+                .linkedFramework("ImageIO"),
+                .linkedFramework("CloudKit"),
+                .linkedFramework("Security"),
+                .linkedFramework("AppKit", .when(platforms: [.macOS]))
             ]
         ),
         .executableTarget(

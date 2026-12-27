@@ -1,21 +1,124 @@
 import Foundation
-import AppKit
 import CryptoKit
 import SQLite3
 import SwiftUI
+#if os(macOS)
+import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 
-// MARK: - Build Distribution Flavor (Direct Website/GitHub vs Mac App Store Sandbox)
+// MARK: - Build Distribution Flavor (Direct Website/GitHub vs App Store Sandbox)
 
 public enum AppDistribution {
     #if MAC_APP_STORE
     public static let isAppStore = true
     public static let flavorName = "App Store"
     public static let defaultCaptureShortcutLabel = "⇧⌥4"
+    #elseif os(iOS)
+    public static let isAppStore = true
+    public static let flavorName = "iOS"
+    public static let defaultCaptureShortcutLabel = ""
     #else
     public static let isAppStore = false
     public static let flavorName = "Direct"
     public static let defaultCaptureShortcutLabel = "⇧⌘4"
     #endif
+}
+
+// MARK: - Cross-Platform Device Identity
+
+public enum DeviceIdentity {
+    public static let currentPlatform: String = {
+        #if os(macOS)
+        return "mac"
+        #elseif os(iOS)
+        return "iphone"
+        #else
+        return "apple"
+        #endif
+    }()
+
+    public static let currentName: String = {
+        #if os(macOS)
+        if let localized = Host.current().localizedName, !localized.isEmpty {
+            return localized
+        }
+        return ProcessInfo.processInfo.hostName
+        #elseif canImport(UIKit)
+        // Safe non-main-isolated fallback; main app refreshes accurate name on startup via `resolvedName`.
+        return UserDefaults(suiteName: TuckPaths.appGroupID)?.string(forKey: "tuckme.cachedDeviceName") ?? "iPhone"
+        #else
+        return "Apple Device"
+        #endif
+    }()
+
+    #if canImport(UIKit) && !os(macOS)
+    @MainActor
+    public static func cacheCurrentIOSDeviceInfo() {
+        let defaults = TuckPaths.sharedDefaults
+        defaults.set(UIDevice.current.name, forKey: "tuckme.cachedDeviceName")
+        let plat = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        defaults.set(plat, forKey: "tuckme.cachedDevicePlatform")
+    }
+
+    @MainActor
+    public static var liveName: String {
+        let name = UIDevice.current.name
+        return name.isEmpty ? currentName : name
+    }
+
+    @MainActor
+    public static var livePlatform: String {
+        UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+    }
+    #else
+    public static var liveName: String { currentName }
+    public static var livePlatform: String { currentPlatform }
+    #endif
+
+    public static func symbol(for platform: String?) -> String? {
+        switch platform?.lowercased() {
+        case "mac": return "laptopcomputer"
+        case "iphone": return "iphone"
+        case "ipad": return "ipad"
+        default: return nil
+        }
+    }
+}
+
+// MARK: - Cross-Process Darwin Notification (iOS App <-> Share Extension <-> Keyboard <-> Widgets)
+
+public enum TuckDarwinNotifier {
+    public static let clipsChangedName = "com.joewilson.tuckme.clipsChanged"
+
+    public static func postClipsChanged() {
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        CFNotificationCenterPostNotification(
+            center,
+            CFNotificationName(clipsChangedName as CFString),
+            nil,
+            nil,
+            true
+        )
+    }
+
+    public static func observeClipsChanged(observer: UnsafeRawPointer, callback: @escaping CFNotificationCallback) {
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        CFNotificationCenterAddObserver(
+            center,
+            observer,
+            callback,
+            clipsChangedName as CFString,
+            nil,
+            .deliverImmediately
+        )
+    }
+
+    public static func removeObserver(_ observer: UnsafeRawPointer) {
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        CFNotificationCenterRemoveEveryObserver(center, observer)
+    }
 }
 
 // MARK: - Core Clip Model
@@ -108,6 +211,8 @@ public struct ClipItem: Identifiable, Equatable, Hashable, Sendable {
     public var isSecret: Bool
     public var secretExpiresAt: Date?
     public var byteSize: Int64
+    public var originDeviceName: String?
+    public var originPlatform: String?
 
     public init(
         id: UUID,
@@ -127,7 +232,9 @@ public struct ClipItem: Identifiable, Equatable, Hashable, Sendable {
         isPinned: Bool,
         isSecret: Bool,
         secretExpiresAt: Date?,
-        byteSize: Int64
+        byteSize: Int64,
+        originDeviceName: String? = nil,
+        originPlatform: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -147,6 +254,8 @@ public struct ClipItem: Identifiable, Equatable, Hashable, Sendable {
         self.isSecret = isSecret
         self.secretExpiresAt = secretExpiresAt
         self.byteSize = byteSize
+        self.originDeviceName = originDeviceName
+        self.originPlatform = originPlatform
     }
 
     public var imageURL: URL? {
@@ -156,6 +265,20 @@ public struct ClipItem: Identifiable, Equatable, Hashable, Sendable {
 
     public var fileURLs: [URL] {
         filePaths.map { URL(fileURLWithPath: $0) }
+    }
+
+    public var originSymbol: String? {
+        DeviceIdentity.symbol(for: originPlatform)
+    }
+
+    public var isFromOtherDevice: Bool {
+        if let plat = originPlatform, plat != DeviceIdentity.currentPlatform {
+            return true
+        }
+        if let dev = originDeviceName, !dev.isEmpty, dev != DeviceIdentity.currentName {
+            return true
+        }
+        return false
     }
 
     public var displayPreviewText: String {
@@ -205,19 +328,38 @@ public struct ClipItem: Identifiable, Equatable, Hashable, Sendable {
         if let t = text, t.localizedCaseInsensitiveContains(lowercasedQuery) { return true }
         if let ocr = ocrText, ocr.localizedCaseInsensitiveContains(lowercasedQuery) { return true }
         if let app = sourceAppName, app.localizedCaseInsensitiveContains(lowercasedQuery) { return true }
+        if let dev = originDeviceName, dev.localizedCaseInsensitiveContains(lowercasedQuery) { return true }
         if let hex = colorHex, hex.localizedCaseInsensitiveContains(lowercasedQuery) { return true }
         if filePaths.contains(where: { $0.localizedCaseInsensitiveContains(lowercasedQuery) }) { return true }
         return false
     }
 }
 
-// MARK: - App Storage Paths
+// MARK: - App Storage Paths (Shared App Group on iOS, Seamless Legacy Path on macOS)
 
 public enum TuckPaths {
+    public static let appGroupID = "group.com.joewilson.tuckme"
+    public static let iCloudContainerID = "iCloud.com.joewilson.tuckme"
+
+    public static let sharedDefaults: UserDefaults = {
+        #if os(iOS)
+        return UserDefaults(suiteName: appGroupID) ?? .standard
+        #else
+        return .standard
+        #endif
+    }()
+
     public static let appSupport: URL = {
         #if DEBUG
         if let custom = ProcessInfo.processInfo.environment["TUCKME_DATA_DIR"], !custom.isEmpty {
             let dir = URL(fileURLWithPath: custom, isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            return dir
+        }
+        #endif
+        #if os(iOS)
+        if let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) {
+            let dir = groupURL.appendingPathComponent("TuckMe", isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             return dir
         }
@@ -237,7 +379,7 @@ public enum TuckPaths {
     public static let dbURL: URL = appSupport.appendingPathComponent("tuckme.sqlite")
 }
 
-// MARK: - Secret Detector (Auto-Secret Shield — 60s Auto-Shred)
+// MARK: - Secret Detector (Auto-Secret Shield — 60s Auto-Shred, Never Synced!)
 
 public enum SecretDetector {
     public static let concealedPasteboardTypes: Set<String> = [
@@ -270,11 +412,13 @@ public enum SecretDetector {
         return raw.compactMap { try? NSRegularExpression(pattern: $0) }
     }()
 
+    #if os(macOS)
     public static func isConcealed(pasteboard: NSPasteboard, sourceBundleID: String?) -> Bool {
         if let bid = sourceBundleID, excludedBundleIDs.contains(bid) { return true }
         let types = Set((pasteboard.types ?? []).map { $0.rawValue })
         return !types.isDisjoint(with: concealedPasteboardTypes)
     }
+    #endif
 
     public static func looksLikeSecret(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -323,7 +467,7 @@ public enum SecretDetector {
     }
 }
 
-// MARK: - Smart Classifier & Contextual Transforms
+// MARK: - Smart Classifier & Cross-Platform Contextual Transforms
 
 public enum SmartClassifier {
     public static func classify(text: String) -> (ClipKind, String?, String) {
@@ -431,21 +575,35 @@ public enum SmartTransforms {
         return str
     }
 
+    public static func parseRGBComponents(from hex: String) -> (r: Double, g: Double, b: Double)? {
+        var s = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("#") { s.removeFirst() }
+        if s.count == 3 {
+            let chars = Array(s)
+            s = "\(chars[0])\(chars[0])\(chars[1])\(chars[1])\(chars[2])\(chars[2])"
+        }
+        guard s.count == 6, let val = UInt64(s, radix: 16) else { return nil }
+        let r = Double((val >> 16) & 0xFF) / 255.0
+        let g = Double((val >> 8) & 0xFF) / 255.0
+        let b = Double(val & 0xFF) / 255.0
+        return (r, g, b)
+    }
+
     public static func rgbString(from hex: String) -> String? {
-        guard let c = NSColor(hexString: hex)?.usingColorSpace(.sRGB) else { return nil }
-        let r = Int(round(c.redComponent * 255))
-        let g = Int(round(c.greenComponent * 255))
-        let b = Int(round(c.blueComponent * 255))
+        guard let c = parseRGBComponents(from: hex) else { return nil }
+        let r = Int(round(c.r * 255))
+        let g = Int(round(c.g * 255))
+        let b = Int(round(c.b * 255))
         return "rgb(\(r), \(g), \(b))"
     }
 
     public static func hslString(from hex: String) -> String? {
-        guard let c = NSColor(hexString: hex)?.usingColorSpace(.sRGB) else { return nil }
-        let r = c.redComponent, g = c.greenComponent, b = c.blueComponent
+        guard let c = parseRGBComponents(from: hex) else { return nil }
+        let r = c.r, g = c.g, b = c.b
         let maxC = max(r, g, b), minC = min(r, g, b)
         let l = (maxC + minC) / 2.0
-        var h: CGFloat = 0
-        var s: CGFloat = 0
+        var h: Double = 0
+        var s: Double = 0
         if maxC != minC {
             let d = maxC - minC
             s = l > 0.5 ? d / (2.0 - maxC - minC) : d / (maxC + minC)
@@ -463,15 +621,11 @@ public enum SmartTransforms {
     }
 }
 
+#if os(macOS)
 public extension NSColor {
     convenience init?(hexString: String) {
-        var s = hexString.trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.hasPrefix("#") { s.removeFirst() }
-        guard s.count == 6, let val = UInt64(s, radix: 16) else { return nil }
-        let r = CGFloat((val >> 16) & 0xFF) / 255.0
-        let g = CGFloat((val >> 8) & 0xFF) / 255.0
-        let b = CGFloat(val & 0xFF) / 255.0
-        self.init(srgbRed: r, green: g, blue: b, alpha: 1.0)
+        guard let c = SmartTransforms.parseRGBComponents(from: hexString) else { return nil }
+        self.init(srgbRed: CGFloat(c.r), green: CGFloat(c.g), blue: CGFloat(c.b), alpha: 1.0)
     }
 
     var hexString: String {
@@ -482,20 +636,39 @@ public extension NSColor {
                       Int(round(c.blueComponent * 255)))
     }
 }
+#elseif canImport(UIKit)
+public extension UIColor {
+    convenience init?(hexString: String) {
+        guard let c = SmartTransforms.parseRGBComponents(from: hexString) else { return nil }
+        self.init(red: CGFloat(c.r), green: CGFloat(c.g), blue: CGFloat(c.b), alpha: 1.0)
+    }
+
+    var hexString: String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        if getRed(&r, green: &g, blue: &b, alpha: &a) {
+            return String(format: "#%02X%02X%02X",
+                          Int(round(min(max(r, 0), 1) * 255)),
+                          Int(round(min(max(g, 0), 1) * 255)),
+                          Int(round(min(max(b, 0), 1) * 255)))
+        }
+        return "#38BDF8"
+    }
+}
+#endif
 
 public extension Color {
     init(hex: String) {
-        if let ns = NSColor(hexString: hex) {
-            self.init(nsColor: ns)
+        if let c = SmartTransforms.parseRGBComponents(from: hex) {
+            self.init(.sRGB, red: c.r, green: c.g, blue: c.b, opacity: 1.0)
         } else {
             self = .accentColor
         }
     }
 }
 
-// MARK: - Tuned SQLite WAL Persistent Store
+// MARK: - Tuned SQLite WAL Persistent Store (Cross-Platform + Sync Metadata Table)
 
-public final class ClipDatabase {
+public final class ClipDatabase: @unchecked Sendable {
     private var db: OpaquePointer?
     private let queue = DispatchQueue(label: "com.joewilson.tuckme.db", qos: .userInitiated)
 
@@ -503,7 +676,7 @@ public final class ClipDatabase {
         if sqlite3_open(path, &db) == SQLITE_OK {
             exec("PRAGMA journal_mode=WAL;")
             exec("PRAGMA synchronous=NORMAL;")
-            exec("PRAGMA busy_timeout=3000;")
+            exec("PRAGMA busy_timeout=4000;")
             exec("PRAGMA temp_store=MEMORY;")
             exec("PRAGMA cache_size=-8000;")
             exec("""
@@ -525,11 +698,20 @@ public final class ClipDatabase {
                 is_pinned INTEGER NOT NULL DEFAULT 0,
                 is_secret INTEGER NOT NULL DEFAULT 0,
                 secret_expires_at REAL,
-                byte_size INTEGER NOT NULL DEFAULT 0
+                byte_size INTEGER NOT NULL DEFAULT 0,
+                origin_device TEXT,
+                origin_platform TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_clips_updated ON clips(updated_at DESC);
             CREATE INDEX IF NOT EXISTS idx_clips_hash ON clips(content_hash);
+            CREATE TABLE IF NOT EXISTS sync_meta (
+                key TEXT PRIMARY KEY,
+                value BLOB NOT NULL
+            );
             """)
+            // Seamless v2.1 -> v2.2 migration for existing macOS databases (SQLite safely ignores duplicate column errors)
+            exec("ALTER TABLE clips ADD COLUMN origin_device TEXT;")
+            exec("ALTER TABLE clips ADD COLUMN origin_platform TEXT;")
         }
     }
 
@@ -553,7 +735,7 @@ public final class ClipDatabase {
             let sql = """
             SELECT id, kind, created_at, updated_at, content_hash, title, text_body, rtf_data,
                    ocr_text, image_filename, file_paths, source_app, source_bundle, color_hex,
-                   is_pinned, is_secret, secret_expires_at, byte_size
+                   is_pinned, is_secret, secret_expires_at, byte_size, origin_device, origin_platform
             FROM clips
             ORDER BY is_pinned DESC, updated_at DESC
             LIMIT ?;
@@ -563,44 +745,101 @@ public final class ClipDatabase {
             defer { sqlite3_finalize(stmt) }
             sqlite3_bind_int(stmt, 1, Int32(limit))
             while sqlite3_step(stmt) == SQLITE_ROW {
-                guard let idStr = colText(stmt, 0), let id = UUID(uuidString: idStr),
-                      let kindStr = colText(stmt, 1), let kind = ClipKind(rawValue: kindStr) else { continue }
-                let created = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 2))
-                let updated = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 3))
-                let hash = colText(stmt, 4) ?? ""
-                let title = colText(stmt, 5) ?? ""
-                let text = colText(stmt, 6)
-                let rtf = colBlob(stmt, 7)
-                let ocr = colText(stmt, 8)
-                let img = colText(stmt, 9)
-                let filesRaw = colText(stmt, 10)
-                let files: [String] = filesRaw.flatMap {
-                    try? JSONDecoder().decode([String].self, from: Data($0.utf8))
-                } ?? []
-                let app = colText(stmt, 11)
-                let bundle = colText(stmt, 12)
-                let hex = colText(stmt, 13)
-                let pinned = sqlite3_column_int(stmt, 14) != 0
-                let secret = sqlite3_column_int(stmt, 15) != 0
-                let expVal = sqlite3_column_type(stmt, 16) == SQLITE_NULL ? nil : Date(timeIntervalSince1970: sqlite3_column_double(stmt, 16))
-                let size = sqlite3_column_int64(stmt, 17)
-
-                out.append(ClipItem(
-                    id: id, kind: kind, createdAt: created, updatedAt: updated,
-                    contentHash: hash, title: title, text: text, rtfData: rtf,
-                    ocrText: ocr, imageFilename: img, filePaths: files,
-                    sourceAppName: app, sourceBundleID: bundle, colorHex: hex,
-                    isPinned: pinned, isSecret: secret, secretExpiresAt: expVal,
-                    byteSize: size
-                ))
+                if let item = decodeRow(stmt) {
+                    out.append(item)
+                }
             }
             return out
         }
     }
 
+    public func load(id: UUID) -> ClipItem? {
+        queue.sync {
+            let sql = """
+            SELECT id, kind, created_at, updated_at, content_hash, title, text_body, rtf_data,
+                   ocr_text, image_filename, file_paths, source_app, source_bundle, color_hex,
+                   is_pinned, is_secret, secret_expires_at, byte_size, origin_device, origin_platform
+            FROM clips
+            WHERE id = ?
+            LIMIT 1;
+            """
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
+            defer { sqlite3_finalize(stmt) }
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            sqlite3_bind_text(stmt, 1, id.uuidString, -1, transient)
+            guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+            return decodeRow(stmt)
+        }
+    }
+
+    public func loadByContentHash(_ hash: String) -> ClipItem? {
+        guard !hash.isEmpty else { return nil }
+        return queue.sync {
+            let sql = """
+            SELECT id, kind, created_at, updated_at, content_hash, title, text_body, rtf_data,
+                   ocr_text, image_filename, file_paths, source_app, source_bundle, color_hex,
+                   is_pinned, is_secret, secret_expires_at, byte_size, origin_device, origin_platform
+            FROM clips
+            WHERE content_hash = ?
+            ORDER BY updated_at DESC
+            LIMIT 1;
+            """
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
+            defer { sqlite3_finalize(stmt) }
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            sqlite3_bind_text(stmt, 1, hash, -1, transient)
+            guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+            return decodeRow(stmt)
+        }
+    }
+
+    private func decodeRow(_ stmt: OpaquePointer?) -> ClipItem? {
+        guard let idStr = colText(stmt, 0), let id = UUID(uuidString: idStr),
+              let kindStr = colText(stmt, 1), let kind = ClipKind(rawValue: kindStr) else { return nil }
+        let created = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 2))
+        let updated = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 3))
+        let hash = colText(stmt, 4) ?? ""
+        let title = colText(stmt, 5) ?? ""
+        let text = colText(stmt, 6)
+        let rtf = colBlob(stmt, 7)
+        let ocr = colText(stmt, 8)
+        let img = colText(stmt, 9)
+        let filesRaw = colText(stmt, 10)
+        let files: [String] = filesRaw.flatMap {
+            try? JSONDecoder().decode([String].self, from: Data($0.utf8))
+        } ?? []
+        let app = colText(stmt, 11)
+        let bundle = colText(stmt, 12)
+        let hex = colText(stmt, 13)
+        let pinned = sqlite3_column_int(stmt, 14) != 0
+        let secret = sqlite3_column_int(stmt, 15) != 0
+        let expVal = sqlite3_column_type(stmt, 16) == SQLITE_NULL ? nil : Date(timeIntervalSince1970: sqlite3_column_double(stmt, 16))
+        let size = sqlite3_column_int64(stmt, 17)
+        let originDev = colText(stmt, 18)
+        let originPlat = colText(stmt, 19)
+
+        return ClipItem(
+            id: id, kind: kind, createdAt: created, updatedAt: updated,
+            contentHash: hash, title: title, text: text, rtfData: rtf,
+            ocrText: ocr, imageFilename: img, filePaths: files,
+            sourceAppName: app, sourceBundleID: bundle, colorHex: hex,
+            isPinned: pinned, isSecret: secret, secretExpiresAt: expVal,
+            byteSize: size, originDeviceName: originDev, originPlatform: originPlat
+        )
+    }
+
     public func upsert(_ item: ClipItem) {
         queue.async { [weak self] in
             self?.upsertSync(item)
+        }
+    }
+
+    /// Synchronous commit — use inside iOS Share Extensions before calling `completeRequest`.
+    public func upsertAndWait(_ item: ClipItem) {
+        queue.sync {
+            self.upsertSync(item)
         }
     }
 
@@ -620,8 +859,8 @@ public final class ClipDatabase {
         INSERT INTO clips (
             id, kind, created_at, updated_at, content_hash, title, text_body, rtf_data,
             ocr_text, image_filename, file_paths, source_app, source_bundle, color_hex,
-            is_pinned, is_secret, secret_expires_at, byte_size
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            is_pinned, is_secret, secret_expires_at, byte_size, origin_device, origin_platform
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
             kind=excluded.kind,
             updated_at=excluded.updated_at,
@@ -638,7 +877,9 @@ public final class ClipDatabase {
             is_pinned=excluded.is_pinned,
             is_secret=excluded.is_secret,
             secret_expires_at=excluded.secret_expires_at,
-            byte_size=excluded.byte_size;
+            byte_size=excluded.byte_size,
+            origin_device=excluded.origin_device,
+            origin_platform=excluded.origin_platform;
         """
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
@@ -674,12 +915,20 @@ public final class ClipDatabase {
             sqlite3_bind_null(stmt, 17)
         }
         sqlite3_bind_int64(stmt, 18, item.byteSize)
+        bindOptText(stmt, 19, item.originDeviceName)
+        bindOptText(stmt, 20, item.originPlatform)
         sqlite3_step(stmt)
     }
 
     public func delete(id: UUID) {
         queue.async { [weak self] in
             self?.deleteSync(id: id)
+        }
+    }
+
+    public func deleteAndWait(id: UUID) {
+        queue.sync {
+            self.deleteSync(id: id)
         }
     }
 
@@ -702,6 +951,47 @@ public final class ClipDatabase {
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         sqlite3_bind_text(stmt, 1, id.uuidString, -1, transient)
         sqlite3_step(stmt)
+    }
+
+    // MARK: - Sync Metadata Key-Value Store (CKSyncEngine State & System Fields)
+
+    public func loadSyncBlob(key: String) -> Data? {
+        queue.sync {
+            guard let db else { return nil }
+            let sql = "SELECT value FROM sync_meta WHERE key = ? LIMIT 1;"
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
+            defer { sqlite3_finalize(stmt) }
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            sqlite3_bind_text(stmt, 1, key, -1, transient)
+            guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+            return colBlob(stmt, 0)
+        }
+    }
+
+    public func saveSyncBlob(key: String, data: Data?) {
+        queue.sync {
+            guard let db else { return }
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            if let data {
+                let sql = "INSERT INTO sync_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value;"
+                var stmt: OpaquePointer?
+                guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+                defer { sqlite3_finalize(stmt) }
+                sqlite3_bind_text(stmt, 1, key, -1, transient)
+                _ = data.withUnsafeBytes { ptr in
+                    sqlite3_bind_blob(stmt, 2, ptr.baseAddress, Int32(data.count), transient)
+                }
+                sqlite3_step(stmt)
+            } else {
+                let sql = "DELETE FROM sync_meta WHERE key = ?;"
+                var stmt: OpaquePointer?
+                guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+                defer { sqlite3_finalize(stmt) }
+                sqlite3_bind_text(stmt, 1, key, -1, transient)
+                sqlite3_step(stmt)
+            }
+        }
     }
 
     private func bindOptText(_ stmt: OpaquePointer?, _ idx: Int32, _ val: String?) {

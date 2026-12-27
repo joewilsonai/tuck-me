@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import CloudKit
 import CoreGraphics
 @testable import TuckMeCore
 
@@ -289,5 +290,79 @@ final class TuckMeCoreTests: XCTestCase {
             }
         }
         XCTAssertFalse(doubleHit, "Cooldown must prevent double-triggers")
+    }
+
+    // MARK: - 6. CloudKit Schema Mapping, Secret Exclusion & SQLite Sync Metadata Tests
+
+    func testCloudKitSyncSchemaPrivacyAndRoundTrip() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("tuckme-ck-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let now = Date()
+
+        // 1. Secret clips MUST NEVER sync to CloudKit!
+        let secretClip = ClipItem(
+            id: UUID(), kind: .text, createdAt: now, updatedAt: now,
+            contentHash: "sec-hash", title: "Protected Secret", text: "sk-" + "proj-supersecret12345678901234",
+            rtfData: nil, ocrText: nil, imageFilename: nil, filePaths: [],
+            sourceAppName: "Terminal", sourceBundleID: "com.apple.Terminal", colorHex: nil,
+            isPinned: false, isSecret: true, secretExpiresAt: now.addingTimeInterval(60), byteSize: 32,
+            originDeviceName: "MacBook Pro", originPlatform: "mac"
+        )
+        XCTAssertFalse(TuckCloudSchema.shouldSync(secretClip, includeImages: true), "Secrets must never leave the device")
+
+        // 2. Local file path clips must stay local!
+        let fileClip = ClipItem(
+            id: UUID(), kind: .file, createdAt: now, updatedAt: now,
+            contentHash: "file-hash", title: "report.pdf", text: nil,
+            rtfData: nil, ocrText: nil, imageFilename: nil, filePaths: ["/Users/joe/report.pdf"],
+            sourceAppName: "Finder", sourceBundleID: "com.apple.finder", colorHex: nil,
+            isPinned: false, isSecret: false, secretExpiresAt: nil, byteSize: 24,
+            originDeviceName: "MacBook Pro", originPlatform: "mac"
+        )
+        XCTAssertFalse(TuckCloudSchema.shouldSync(fileClip, includeImages: true), "Local file paths must not sync")
+
+        // 3. Normal text / link / image clips MUST round-trip cleanly via CKRecord with origin device metadata!
+        let imgFile = "sample-\(UUID().uuidString).png"
+        let imgBytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01, 0x02, 0x03])
+        try imgBytes.write(to: tmpDir.appendingPathComponent(imgFile))
+
+        let imgClip = ClipItem(
+            id: UUID(), kind: .image, createdAt: now, updatedAt: now,
+            contentHash: SmartTransforms.sha256(imgBytes), title: "Screenshot", text: nil,
+            rtfData: nil, ocrText: "Invoice #88412", imageFilename: imgFile, filePaths: [],
+            sourceAppName: "Tuck Me", sourceBundleID: "com.joewilson.tuckme", colorHex: nil,
+            isPinned: true, isSecret: false, secretExpiresAt: nil, byteSize: Int64(imgBytes.count),
+            originDeviceName: "Joe's MacBook Pro", originPlatform: "mac"
+        )
+        XCTAssertTrue(TuckCloudSchema.shouldSync(imgClip, includeImages: true))
+        XCTAssertFalse(TuckCloudSchema.shouldSync(imgClip, includeImages: false))
+
+        let record = CKRecord(recordType: TuckCloudSchema.recordType, recordID: TuckCloudSchema.recordID(for: imgClip.id))
+        _ = TuckCloudSchema.populateRecord(record, from: imgClip, mediaDir: tmpDir)
+
+        let receiveDir = tmpDir.appendingPathComponent("received", isDirectory: true)
+        let decoded = try XCTUnwrap(TuckCloudSchema.makeClipItem(from: record, mediaDir: receiveDir))
+        XCTAssertEqual(decoded.id, imgClip.id)
+        XCTAssertEqual(decoded.kind, .image)
+        XCTAssertEqual(decoded.ocrText, "Invoice #88412")
+        XCTAssertTrue(decoded.isPinned)
+        XCTAssertEqual(decoded.originDeviceName, "Joe's MacBook Pro")
+        XCTAssertEqual(decoded.originPlatform, "mac")
+        XCTAssertEqual(decoded.imageFilename, imgFile)
+        XCTAssertEqual(try Data(contentsOf: receiveDir.appendingPathComponent(imgFile)), imgBytes)
+
+        // 4. SQLite v2 columns & sync_meta blob persistence round-trip
+        let db = ClipDatabase(path: tmpDir.appendingPathComponent("sync.sqlite").path)
+        db.upsertAndWait(decoded)
+        let loaded = try XCTUnwrap(db.load(id: decoded.id))
+        XCTAssertEqual(loaded.originDeviceName, "Joe's MacBook Pro")
+        XCTAssertEqual(loaded.originPlatform, "mac")
+        let tokenData = Data("ck-state-blob-123".utf8)
+        db.saveSyncBlob(key: "ck_sync_engine_state_v1", data: tokenData)
+        XCTAssertEqual(db.loadSyncBlob(key: "ck_sync_engine_state_v1"), tokenData)
+        db.saveSyncBlob(key: "ck_sync_engine_state_v1", data: nil)
+        XCTAssertNil(db.loadSyncBlob(key: "ck_sync_engine_state_v1"))
     }
 }

@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import AppKit
 import CoreGraphics
@@ -321,3 +322,4 @@ public final class LiveVerticalStitcher: @unchecked Sendable {
         return sqrt(max(0, Double(sumSq) / Double(n) - mean * mean))
     }
 }
+#endif
